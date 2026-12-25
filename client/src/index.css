@@ -239,3 +239,15 @@ input[type="range"] { accent-color: #315b88; }
 @media (min-width: 1051px) and (min-height: 760px) { .stage { position: sticky; top: 12px; } }
 /* Phones: zooming pans inside the frame at the size it already had. */
 @media (max-width: 700px) { .image-frame.zoom { flex: none; height: var(--fit-height); min-height: 0; } }
+
+/* Export options popup. */
+.export-modal { position: relative; width: min(360px, 100%); max-height: 100%; overflow-y: auto; border: 1px solid #6685a8; background: #fff; color: #1c3f65; padding: 16px; box-shadow: 3px 3px 0 rgba(35,61,88,.25); }
+.export-modal h2 { font-size: 16px; margin-bottom: 10px; }
+.export-modal canvas { display: block; width: 100%; max-height: 32vh; object-fit: contain; background: #e9edf1; }
+.export-auto { display: flex; align-items: center; gap: 8px; margin-top: 12px; font-size: 13px; }
+.export-note { margin: 2px 0 8px; font-size: 11px; opacity: .75; }
+.export-slider { display: grid; grid-template-columns: 1fr auto; font-size: 12px; margin-top: 6px; }
+.export-slider input { grid-column: 1 / -1; width: 100%; }
+.export-actions { display: flex; justify-content: space-between; margin-top: 14px; }
+:root.dark .export-modal { background: #1c2938; color: #e5edf5; box-shadow: 3px 3px 0 rgba(0,0,0,.35); }
+:root.dark .export-modal canvas { background: #2a3c50; }

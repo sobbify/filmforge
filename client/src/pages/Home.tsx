@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useRef, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { faFilm } from "@fortawesome/free-solid-svg-icons";
 import { FontAwesomeIcon } from "@fortawesome/react-fontawesome";
 import { Camera, Download, FlaskConical, ImagePlus, Moon, RotateCcw, ScanLine, SlidersHorizontal, Sparkles, Sun, Upload, X } from "lucide-react";
@@ -6,6 +6,7 @@ import { Button } from "@/components/ui/button";
 import { useTheme } from "@/contexts/ThemeContext";
 import { autoExposure, DEFAULT_CONTROLS, DEFAULT_DEVELOPER_CONTROLS, DeveloperControls, FILM_STOCKS, FilmStockId, makePlaceholder, makeToneCurve, SimulationControls, ToneCurve } from "@/lib/filmEngine";
 import { createBurnIn, followCanvas, STAGE_MS } from "@/lib/burnIn";
+import { ExportDialog } from "@/components/ExportDialog";
 import { StageInspector } from "@/components/StageInspector";
 import type { StagePreviews } from "@/lib/stageDiff";
 import { MicroscopeStats, MicroscopeView, renderMicroscope } from "@/lib/filmMicroscope";
@@ -143,6 +144,8 @@ export default function Home() {
   const [result, setResult] = useState<ImageData>(() => makePlaceholder());
   const [frames, setFrames] = useState<Frame[]>([]);
   const [isExporting, setIsExporting] = useState(false);
+  const [exporting, setExporting] = useState<ImageData | null>(null); // the frame shown in the export popup
+  const closeExport = useCallback(() => setExporting(null), []);
   const [progress, setProgress] = useState(1);
   const [progressStage, setProgressStage] = useState("Ready");
   const [progressFrame, setProgressFrame] = useState<ImageData | null>(null);
@@ -315,16 +318,16 @@ export default function Home() {
       alert("Could not resize this image for processing. Try a smaller scale or use full size.");
     }
   };
-  const exportFrame = async () => {
+  const exportFrame = async (image: ImageData) => {
     if (isExporting) return;
     setIsExporting(true);
     try {
       const canvas = document.createElement("canvas");
-      canvas.width = result.width;
-      canvas.height = result.height;
+      canvas.width = image.width;
+      canvas.height = image.height;
       const context = canvas.getContext("2d");
       if (!context) throw new Error("Could not create export canvas");
-      context.putImageData(result, 0, 0);
+      context.putImageData(image, 0, 0);
       const blob = await new Promise<Blob>((resolve, reject) => {
         canvas.toBlob(encoded => encoded ? resolve(encoded) : reject(new Error("PNG encoding returned no data")), "image/png");
       });
@@ -333,11 +336,12 @@ export default function Home() {
       const url = URL.createObjectURL(blob);
       const a = document.createElement("a");
       a.href = url;
-      a.download = `filmforge-${stock.id}-${result.width}x${result.height}.png`;
+      a.download = `filmforge-${stock.id}-${image.width}x${image.height}.png`;
       a.style.display = "none";
       document.body.appendChild(a);
       window.setTimeout(() => URL.revokeObjectURL(url), 60_000);
       try { a.click(); } finally { a.remove(); }
+      closeExport();
     } catch (error) {
       console.error("PNG export failed", error);
       alert("PNG export failed. Try again or use a smaller image.");
@@ -354,7 +358,8 @@ export default function Home() {
 
   const inspected = frames.find(frame => frame.image === result);
   return <div className="app-shell">
-    <header className="topbar"><div className="wordmark"><FontAwesomeIcon icon={faFilm} className="film-brand-icon" aria-hidden="true" />FILMFORGE</div><div className="top-meta"><span className="status-dot" />LOCAL DARKROOM <span className="slash">/</span> NO UPLOADS <span className="slash">/</span> {formatTime(elapsed || 0)} LAST SCAN</div><div className="top-actions"><Button variant="ghost" size="sm" onClick={reset}><RotateCcw size={15} /> Reset</Button><Button variant={developer.enabled ? "default" : "outline"} size="sm" onClick={() => updateDeveloper({ enabled: !developer.enabled })}><SlidersHorizontal size={15} /> Dev mode {developer.enabled ? "on" : "off"}</Button><Button variant="outline" size="sm" onClick={exportFrame} disabled={isExporting} aria-busy={isExporting}><Download size={15} /> {isExporting ? "Preparing PNG…" : "Export hi-res PNG"}</Button></div></header>
+    {exporting && <ExportDialog image={exporting} busy={isExporting} onCancel={closeExport} onDownload={exportFrame} />}
+    <header className="topbar"><div className="wordmark"><FontAwesomeIcon icon={faFilm} className="film-brand-icon" aria-hidden="true" />FILMFORGE</div><div className="top-meta"><span className="status-dot" />LOCAL DARKROOM <span className="slash">/</span> NO UPLOADS <span className="slash">/</span> {formatTime(elapsed || 0)} LAST SCAN</div><div className="top-actions"><Button variant="ghost" size="sm" onClick={reset}><RotateCcw size={15} /> Reset</Button><Button variant={developer.enabled ? "default" : "outline"} size="sm" onClick={() => updateDeveloper({ enabled: !developer.enabled })}><SlidersHorizontal size={15} /> Dev mode {developer.enabled ? "on" : "off"}</Button><Button variant="outline" size="sm" onClick={() => setExporting(result)} disabled={isExporting} aria-busy={isExporting}><Download size={15} /> {isExporting ? "Preparing PNG…" : "Export hi-res PNG"}</Button></div></header>
     <main className="workbench">
       <aside className="left-rail"><section className="panel process-panel"><div className="section-kicker">01 / SOURCE</div><h2>Load a negative</h2><p className="muted">Your image stays on this device.</p><div className="source-actions"><Button variant="secondary" onClick={() => fileRef.current?.click()} disabled={isLoadingSource}>{isLoadingSource ? <><Upload className="spin" size={16} /> Importing…</> : <><Upload size={16} /> Import image</>}</Button><Button variant="outline" onClick={startCamera} disabled={isLoadingSource}><Camera size={16} /> Camera</Button><input ref={fileRef} type="file" accept={RAW_ACCEPT} hidden onChange={event => { const file = event.currentTarget.files?.[0]; event.currentTarget.value = ""; if (file) void loadFile(file); }} /></div><div className={`source-note ${importMessage?.kind === "error" ? "source-error" : ""}`} role={importMessage?.kind === "error" ? "alert" : "status"} aria-live="polite"><ImagePlus size={14} /><span>{isLoadingSource ? "Decoding locally; large RAW files can take a moment…" : importMessage?.text ?? "JPG, PNG, WebP + camera RAW · decoded on this device"}</span></div></section><section className="panel stock-panel"><div className="section-kicker">02 / EMULSION</div><h2>Choose your stock</h2><p className="muted">Different crystals, different latitude.</p><div className="stock-list">{FILM_STOCKS.map(item => <button key={item.id} className={`stock-card ${stockId === item.id ? "selected" : ""}`} onClick={() => setStockId(item.id)}><span className="stock-name">{item.name}</span><span className="stock-description">{item.descriptor}</span><span className="stock-specs">ISO {item.speed} <i /> RMS {item.rms[1]}</span></button>)}</div></section></aside>
       <section className="stage"><div className="stage-head"><div><h1>{stock.name}</h1><p>{stock.descriptor} · <span className="amber">{isProcessing ? "DEVELOPING" : "READY TO EXPOSE"}</span></p></div><div className="stage-status"><span className="status-dot" /> {isProcessing ? `${Math.round(progress * 100)}%` : "FRAME 001"}</div></div><div className="image-frame" title="Tap to zoom to actual pixels" onClick={e => { const frame = e.currentTarget; if (!frame.classList.contains("zoom")) frame.style.setProperty("--fit-height", `${frame.offsetHeight}px`); frame.classList.toggle("zoom"); }}><canvas ref={imageCanvas} /><canvas ref={burnCanvas} className="burn-in" aria-hidden="true" /><div className="frame-corner tl" /><div className="frame-corner tr" /><div className="frame-corner bl" /><div className="frame-corner br" />{isProcessing && <div className="scan-sweep" style={{ left: `${progress * 100}%` }} />}</div><div className="stage-foot"><span>{processLabel} · {result.width} × {result.height}px</span><span>{isProcessing ? `${progressStage.toUpperCase()} · INTERNAL PREVIEW` : "SCAN COMPLETE"}</span></div><button className="stage-inspect" onClick={() => setInspecting(true)} disabled={!inspected || isProcessing}>{inspected ? "See what each stage changed" : "Develop a frame to inspect its stages"}</button><div className="process-resolution"><label htmlFor="process-scale">PROCESS SIZE</label><select id="process-scale" value={processingScale} onChange={event => setProcessingScale(Number(event.target.value))} disabled={isProcessing}>{PROCESSING_SCALES.map(scale => { const size = scaledSize(source, scale); const label = scale === 1 ? "100% · Full resolution" : `${scale * 100}% · Reduced load`; return <option key={scale} value={scale}>{label} ({size.width} × {size.height})</option>; })}</select><small>Selected output: {processingSize.width} × {processingSize.height} px. Source stays unchanged.</small></div><div className="process-row"><Button className="develop-button" onClick={process} disabled={isProcessing || isLoadingSource}>{isProcessing ? <><FlaskConical className="spin" size={17} /> Developing…</> : <><FlaskConical size={17} /> Develop frame</>}</Button><div className="progress-track"><span style={{ width: `${progress * 100}%` }} /></div><button className="pause-button" onClick={cancelDevelopment} disabled={!isProcessing} title="Cancel development" aria-label="Cancel development"><X size={17} /></button></div></section>
