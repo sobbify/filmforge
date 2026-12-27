@@ -1,13 +1,23 @@
 /**
  * Pre-export adjustments on a finished frame: exposure and white balance.
- * Everything is computed in linear light. White balance is a Bradford chromatic
- * adaptation, and exposure has a soft highlight shoulder instead of a hard clip.
+ * Everything is computed in linear light. Auto white balance has two stages:
+ * 1. Film: the stock's own cast, which differs between shadows, mid-tones and
+ *    highlights, is measured by developing grey patches and removed with gains that
+ *    follow brightness. This does not depend on what is in the picture.
+ * 2. Scene: a cautious estimate of any cast left from the light in the photo.
+ * Manual temperature and tint are a Bradford chromatic adaptation, and exposure has
+ * a soft highlight shoulder instead of a hard clip.
  */
+import { DEFAULT_CONTROLS, developFrame, type SimulationControls } from "./filmEngine";
+import type { FilmStock } from "./filmStocks";
+
 export type Rgb = [number, number, number];
-export type Adjustments = { exposure: number; temperature: number; tint: number; auto: Rgb | null };
+export type Adjustments = { exposure: number; temperature: number; tint: number; auto: AutoWhiteBalance | null };
+/** Per channel, the gain to apply at each brightness (linear light). */
+export type FilmCurves = [Float32Array, Float32Array, Float32Array];
 export type AutoWhiteBalance =
-  | { status: "corrected" | "neutral"; white: Rgb }
-  | { status: "monochrome" | "unsure"; white: null };
+  | { status: "corrected" | "neutral"; white: Rgb; curves: FilmCurves | null }
+  | { status: "monochrome" | "unsure"; white: null; curves: null };
 
 const LUMA: Rgb = [0.2126, 0.7152, 0.0722];
 const TO_LINEAR = Float32Array.from({ length: 256 }, (_, v) => {
@@ -46,6 +56,85 @@ function chroma([r, g, b]: Rgb): Rgb {
   return [r / mean, g / mean, b / mean];
 }
 
+const GREYS = [0, 8, 16, 24, 32, 40, 48, 56, 64, 72, 80, 88, 96, 104, 112, 120, 128, 136, 144, 152, 160, 168, 176, 184, 192, 200, 208, 216, 224, 232, 240, 248, 255];
+const MAX_GAIN = 8;
+
+/**
+ * Develops flat grey patches with the settings the frame was developed with, and
+ * returns gain curves that turn each rendered grey back into a true grey of the same
+ * brightness. Pass controls with auto exposure already resolved. Developer Mode
+ * curves are left out on purpose, so hand grading survives the correction.
+ */
+export function filmCurves(stock: FilmStock, controls: SimulationControls = DEFAULT_CONTROLS): FilmCurves | null {
+  if (stock.process === "bw") return null;
+  const flat: SimulationControls = { ...controls, autoExposure: false, grain: 0, lens: 0 };
+  const rendered = GREYS.map(v => {
+    const patch = new ImageData(16, 16);
+    for (let i = 0; i < patch.data.length; i += 4) patch.data.set([v, v, v, 255], i);
+    const { data } = developFrame(patch, stock, flat);
+    const sum: Rgb = [0, 0, 0];
+    for (let i = 0; i < data.length; i += 4) for (let c = 0; c < 3; c++) sum[c] += TO_LINEAR[data[i + c]] / 256;
+    return sum;
+  });
+  return [0, 1, 2].map(c => {
+    // Gain against brightness. Indexing by brightness, not by the channel itself, matters:
+    // Liminal's blue falls as highlights get brighter, so a per-channel curve cannot undo it.
+    const xs = [0], ys = [1];
+    for (const rgb of rendered) {
+      const luma = luminance(rgb[0], rgb[1], rgb[2]);
+      if (luma <= xs[xs.length - 1] + 1e-4 || luma >= 0.999) continue;
+      xs.push(luma);
+      ys.push(Math.max(1 / MAX_GAIN, Math.min(MAX_GAIN, luma / Math.max(rgb[c], 1e-6))));
+    }
+    xs.push(1); ys.push(1);
+    let k = 0;
+    return Float32Array.from({ length: STEPS + 1 }, (_, i) => {
+      const x = i / STEPS;
+      while (k < xs.length - 2 && x > xs[k + 1]) k++;
+      return ys[k] + (ys[k + 1] - ys[k]) * (x - xs[k]) / (xs[k + 1] - xs[k]);
+    });
+  }) as FilmCurves;
+}
+
+const luminance = (r: number, g: number, b: number) => r * LUMA[0] + g * LUMA[1] + b * LUMA[2];
+
+/** Removes the film's cast from one linear-light colour. */
+function neutralise(curves: FilmCurves, r: number, g: number, b: number): Rgb {
+  const y = luminance(r, g, b), i = Math.round(Math.min(1, y) * STEPS);
+  const fix = (v: number, gain: number) => {
+    // Where a boosted channel already exceeds neutral (halation, a red roof), add what the film
+    // took out instead of multiplying, or the excess turns white walls pink. Greys are unaffected.
+    const out = gain > 1 && v * gain > y ? v + y * (1 - 1 / gain) : v * gain;
+    return Math.min(1, out);
+  };
+  return [fix(r, curves[0][i]), fix(g, curves[1][i]), fix(b, curves[2][i])];
+}
+
+/** A copy of the image with the film's cast removed. */
+function uncast(image: ImageData, curves: FilmCurves): ImageData {
+  const out = new ImageData(image.width, image.height);
+  for (let i = 0; i < image.data.length; i += 4) {
+    const rgb = neutralise(curves, TO_LINEAR[image.data[i]], TO_LINEAR[image.data[i + 1]], TO_LINEAR[image.data[i + 2]]);
+    for (let c = 0; c < 3; c++) out.data[i + c] = TO_SRGB[Math.round(rgb[c] * STEPS)];
+    out.data[i + 3] = image.data[i + 3];
+  }
+  return out;
+}
+
+/**
+ * Pass the curves from filmCurves for a developed frame. Without them the whole cast
+ * has to be guessed from the picture.
+ */
+export function autoWhiteBalance(image: ImageData, curves: FilmCurves | null = null): AutoWhiteBalance {
+  const scene = estimateLight(curves ? uncast(image, curves) : image);
+  if (!curves) return scene.white ? { status: scene.status, white: scene.white, curves: null } : { status: scene.status, white: null, curves: null };
+  // The film cast is already gone, so only part of what the picture suggests is applied:
+  // a sunset or a blue sky should stay coloured.
+  const limit = Math.log(1.25);
+  const white = chroma((scene.white ?? [1, 1, 1]).map(v => Math.exp(Math.max(-limit, Math.min(limit, Math.log(v) * 0.5)))) as Rgb);
+  return { status: "corrected", white, curves };
+}
+
 /**
  * Estimates the colour of the light from three independent cues: bright areas
  * (shades of grey), colour changes at edges (grey edge) and pixels that are close
@@ -53,7 +142,8 @@ function chroma([r, g, b]: Rgb): Rgb {
  * correction is made weaker. A scene that really is dominated by one colour can
  * still be over-corrected, which is why this is opt-in and previewed.
  */
-export function autoWhiteBalance(image: ImageData): AutoWhiteBalance {
+function estimateLight(image: ImageData):
+  | { status: "corrected" | "neutral"; white: Rgb } | { status: "monochrome" | "unsure"; white: null } {
   const { width, height, rgb } = shrink(image, 384);
   const usable = (p: number) => {
     const max = Math.max(rgb[p * 3], rgb[p * 3 + 1], rgb[p * 3 + 2]);
@@ -135,10 +225,11 @@ function adaptation(white: Rgb): Matrix {
 
 /** Returns an adjusted copy, or the image itself when there is nothing to change. */
 export function adjust(image: ImageData, { exposure, temperature, tint, auto }: Adjustments): ImageData {
-  if (!exposure && !temperature && !tint && !auto) return image;
+  if (!exposure && !temperature && !tint && !auto?.white) return image;
   // Positive temperature is warmer and positive tint is more magenta.
   const manual: Rgb = [2 ** (-temperature / 100 * 0.35), 2 ** (tint / 100 * 0.25), 2 ** (temperature / 100 * 0.35)];
-  const white = manual.map((v, c) => v * (auto?.[c] ?? 1)) as Rgb;
+  const white = manual.map((v, c) => v * (auto?.white?.[c] ?? 1)) as Rgb;
+  const curves = auto?.curves;
   const gain = 2 ** exposure;
   const m = adaptation(white).map(row => row.map(v => v * gain));
   // Highlights above the knee are compressed so the brightest possible value lands on 1.
@@ -149,7 +240,8 @@ export function adjust(image: ImageData, { exposure, temperature, tint, auto }: 
   const out = new ImageData(image.width, image.height);
   const src = image.data, dst = out.data;
   for (let i = 0; i < src.length; i += 4) {
-    const r = TO_LINEAR[src[i]], g = TO_LINEAR[src[i + 1]], b = TO_LINEAR[src[i + 2]];
+    let r = TO_LINEAR[src[i]], g = TO_LINEAR[src[i + 1]], b = TO_LINEAR[src[i + 2]];
+    if (curves) [r, g, b] = neutralise(curves, r, g, b);
     let nr = m[0][0] * r + m[0][1] * g + m[0][2] * b;
     let ng = m[1][0] * r + m[1][1] * g + m[1][2] * b;
     let nb = m[2][0] * r + m[2][1] * g + m[2][2] * b;

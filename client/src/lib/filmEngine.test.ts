@@ -2,6 +2,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import { difference, heatmap, stageSteps } from "./stageDiff";
+import { adjust, autoWhiteBalance, filmCurves } from "./exportAdjust";
 import { makePlaceholder, applyToneCurve, autoExposure, buildEmulsion, layerCoating, rmsIndex, layerGains, sceneExposure, srgbToLinear, gaussianBlur, DEFAULT_CONTROLS, DEFAULT_DEVELOPER_CONTROLS, developFrame, FILM_STOCKS, hash, lookup, makeToneCurve } from "./filmEngine";
 import { binomial, clumpGain, coatingDensity, crystalNoise } from "./filmCrystals";
 import { renderMicroscope } from "./filmMicroscope";
@@ -402,4 +403,27 @@ test("stage inspector measures what each stage changed", () => {
   const quiet: Record<string, ImageData> = {};
   developFrame(source, stock("portra"), { ...DEFAULT_CONTROLS, grain: 0 }, undefined, (_, stage, preview) => { quiet[stage] = preview; });
   assert.ok(difference(quiet["DIR couplers"], quiet["Final scan"], "colour").mean < 0.5);
+});
+
+test("auto white balance makes developed greys neutral at every tone", () => {
+  for (const s of FILM_STOCKS.filter(s => s.process !== "bw")) {
+    const controls = { ...DEFAULT_CONTROLS, grain: 0, lens: 0 };
+    const curves = filmCurves(s, controls)!;
+    // Deeper than this, Liminal crushes red to nothing, so there is no colour left to restore.
+    for (const v of [56, 80, 118, 160, 200, 235]) {
+      const developed = developFrame(patch(v), s, controls);
+      const { mean } = stats(adjust(developed, { exposure: 0, temperature: 0, tint: 0, auto: { status: "corrected", white: [1, 1, 1], curves } }));
+      const spread = Math.max(...mean) - Math.min(...mean);
+      assert.ok(spread < 6, `${s.id} at ${v}: ${mean}`);
+    }
+  }
+});
+
+test("auto white balance keeps most of a scene's own colour", () => {
+  const liminal = stock("liminal"), curves = filmCurves(liminal)!;
+  const image = patch(120);
+  for (let i = 0; i < image.data.length; i += 4) image.data.set([70, 120, 200, 255], i);
+  const developed = developFrame(image, liminal, DEFAULT_CONTROLS);
+  const { mean } = stats(adjust(developed, { exposure: 0, temperature: 0, tint: 0, auto: autoWhiteBalance(developed, curves) }));
+  assert.ok(mean[2] > mean[0] + 30, `${mean}`);
 });

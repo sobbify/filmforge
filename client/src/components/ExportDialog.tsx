@@ -1,7 +1,9 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 import { X } from "lucide-react";
 import { Button } from "@/components/ui/button";
-import { adjust, autoWhiteBalance } from "@/lib/exportAdjust";
+import { adjust, autoWhiteBalance, filmCurves } from "@/lib/exportAdjust";
+import type { SimulationControls } from "@/lib/filmEngine";
+import type { FilmStock } from "@/lib/filmStocks";
 
 const PREVIEW_SIDE = 640;
 const AUTO_NOTES = {
@@ -25,9 +27,12 @@ function previewOf(image: ImageData) {
   return context.getImageData(0, 0, small.width, small.height);
 }
 
-type Props = { image: ImageData; busy: boolean; defaultAuto: boolean; onCancel: () => void; onDownload: (image: ImageData) => void };
+/** How a frame was developed; missing for a source that was never developed. */
+export type Development = { stock: FilmStock; controls: SimulationControls };
 
-export function ExportDialog({ image, busy, defaultAuto, onCancel, onDownload }: Props) {
+type Props = { image: ImageData; development?: Development; busy: boolean; defaultAuto: boolean; onCancel: () => void; onDownload: (image: ImageData) => void };
+
+export function ExportDialog({ image, development, busy, defaultAuto, onCancel, onDownload }: Props) {
   const [exposure, setExposure] = useState(0);
   const [temperature, setTemperature] = useState(0);
   const [tint, setTint] = useState(0);
@@ -35,8 +40,10 @@ export function ExportDialog({ image, busy, defaultAuto, onCancel, onDownload }:
   const [rendering, setRendering] = useState(false);
   const canvasRef = useRef<HTMLCanvasElement>(null);
   const preview = useMemo(() => previewOf(image), [image]);
-  const auto = useMemo(() => (useAuto ? autoWhiteBalance(image) : null), [image, useAuto]);
-  const adjustments = { exposure, temperature, tint, auto: auto?.white ?? null };
+  const auto = useMemo(() => (useAuto
+    ? autoWhiteBalance(image, development ? filmCurves(development.stock, development.controls) : null)
+    : null), [image, development, useAuto]);
+  const adjustments = { exposure, temperature, tint, auto };
 
   useEffect(() => {
     const canvas = canvasRef.current!;

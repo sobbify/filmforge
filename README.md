@@ -16,7 +16,7 @@ An open source film emulator that runs in your browser. Your photos stay on your
 - Halation, crystal-based grain, couplers and print curves
 - Exposure, development, white balance, grain, halation and shutter controls
 - Developer Mode with tone curves, and a grain microscope
-- Auto white balance, exposure, temperature and tint at export
+- Auto white balance, exposure, temperature and tint at export. Auto white balance first removes the film's own cast, measured from grey patches in shadows, mid-tones and highlights, then gently corrects what is left of the light in the photo
 - Lossless PNG export, images up to 6000 px on the long side and 16.7 megapixels
 - Camera capture and local image import. Camera RAW needs the full app, not the standalone `index.html`.
 
