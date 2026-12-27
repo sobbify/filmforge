@@ -57,6 +57,8 @@ export type FilmStock = {
   highlightTint: Triple;
   /** Additive linear tint between the two, strongest around mid-tones. */
   midTint?: Triple;
+  /** Start the export popup with auto white balance ticked. It can still be turned off there. */
+  autoWhiteBalance?: boolean;
   /** Schwarzschild exponent, applied to exposures longer than one second. */
   reciprocity: number;
   /** Lens falloff before exposure; 0 or unset = none. Corners of a 3:4 frame get 1/(1+v)^2 of the light. */
@@ -71,7 +73,7 @@ const LENS = 1.47;
 
 // Liminal was fitted to two AaronFilm renders (day and night); Impossible still uses the older night-only fit (see README).
 const BASE_STOCKS: FilmStock[] = [
-  { id: "liminal", name: "Liminal 640T", locked: true, descriptor: "Tungsten negative, no remjet", process: "negative", speed: 640,
+  { id: "liminal", name: "Liminal 640T", locked: true, autoWhiteBalance: true, descriptor: "Tungsten negative, no remjet", process: "negative", speed: 640,
     balance: [0.71, 1.74, 3.85], sensitivity: [[0.99, 0, 0.01], [0.05, 0.95, 0], [0.01, 0.272, 0.718]],
     headroom: 6.0, vignette: LENS,
     halation: 0.4, halationRoute: [1, 0.3, 0.12], rms: [20, 19, 26], cloud: 9, scatter: [11, 8, 6],

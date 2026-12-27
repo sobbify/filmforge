@@ -25,13 +25,13 @@ function previewOf(image: ImageData) {
   return context.getImageData(0, 0, small.width, small.height);
 }
 
-type Props = { image: ImageData; busy: boolean; onCancel: () => void; onDownload: (image: ImageData) => void };
+type Props = { image: ImageData; busy: boolean; defaultAuto: boolean; onCancel: () => void; onDownload: (image: ImageData) => void };
 
-export function ExportDialog({ image, busy, onCancel, onDownload }: Props) {
+export function ExportDialog({ image, busy, defaultAuto, onCancel, onDownload }: Props) {
   const [exposure, setExposure] = useState(0);
   const [temperature, setTemperature] = useState(0);
   const [tint, setTint] = useState(0);
-  const [useAuto, setUseAuto] = useState(false);
+  const [useAuto, setUseAuto] = useState(defaultAuto);
   const [rendering, setRendering] = useState(false);
   const canvasRef = useRef<HTMLCanvasElement>(null);
   const preview = useMemo(() => previewOf(image), [image]);
@@ -74,7 +74,7 @@ export function ExportDialog({ image, busy, onCancel, onDownload }: Props) {
       {slider("Temperature", temperature, signed(temperature), setTemperature, 100, 1)}
       {slider("Tint", tint, signed(tint), setTint, 100, 1)}
       <div className="export-actions">
-        <Button variant="outline" size="sm" onClick={() => { setExposure(0); setTemperature(0); setTint(0); setUseAuto(false); }}>Reset</Button>
+        <Button variant="outline" size="sm" onClick={() => { setExposure(0); setTemperature(0); setTint(0); setUseAuto(defaultAuto); }}>Reset</Button>
         <Button size="sm" onClick={download} disabled={rendering || busy}>{rendering || busy ? "Preparing…" : "Download"}</Button>
       </div>
     </div>
