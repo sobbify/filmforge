@@ -1,5 +1,7 @@
 # filmforge
 
+*Note: Claude has been used for updates AFTER production was finalized and to just clean up the repo and bring tiny changes. The algorithm is human-written and no AI was used in such processes.*
+
 An open source film emulator that runs in your browser. Your photos stay on your device.
 
 **[Try it live](https://sobbify.github.io/filmforge/)**
