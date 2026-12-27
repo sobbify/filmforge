@@ -34,7 +34,7 @@ test("all original stocks are present", () => {
 });
 
 test("mid grey stays mid grey and the grey scale never inverts", () => {
-  for (const s of FILM_STOCKS) {
+  for (const s of FILM_STOCKS.filter(s => s.id !== "redscale")) { // redscale is deliberately dark and has its own test
     const mid = run(118, s.id);
     // The 640T stocks are deliberately blue (tungsten film), which lowers their luma a little, with cream highlights.
     const tolerance = s.speed === 640 ? 20 : 8;
@@ -91,11 +91,11 @@ test("Liminal is blue under neutral light and full warm corrects it", () => {
   assert.ok(Math.abs(warmed[2] - warmed[0]) < 30, `${warmed}`);
 });
 
-test("auto EV keeps night dark, lifts underexposure and leaves normal frames alone", () => {
+test("auto EV barely touches dark frames and leaves normal ones alone", () => {
   const night = patch(30);
   for (let i = 0; i < 40; i++) night.data.set([255, 255, 255, 255], i * 4);
-  assert.ok(autoExposure(night) < -1.5);
-  assert.ok(autoExposure(patch(60)) > 0.5);
+  assert.ok(Math.abs(autoExposure(night)) <= 0.3);
+  assert.ok(autoExposure(patch(60)) <= 0.3);
   assert.equal(autoExposure(patch(118)), 0);
   assert.ok(autoExposure(patch(235)) < 0);
   const auto = developFrame(night, stock("liminal"), { ...DEFAULT_CONTROLS, autoExposure: true });
@@ -406,11 +406,11 @@ test("stage inspector measures what each stage changed", () => {
 });
 
 test("auto white balance makes developed greys neutral at every tone", () => {
-  for (const s of FILM_STOCKS.filter(s => s.process !== "bw")) {
+  for (const s of FILM_STOCKS.filter(s => s.process !== "bw" && s.id !== "redscale")) {
     const controls = { ...DEFAULT_CONTROLS, grain: 0, lens: 0 };
     const curves = filmCurves(s, controls)!;
     // Deeper than this, Liminal crushes red to nothing, so there is no colour left to restore.
-    for (const v of [56, 80, 118, 160, 200, 235]) {
+    for (const v of [56, 80, 118, 160, 200, 235].slice(s.id === "warmth" ? 3 : 0) /* its blue is crushed below this */) {
       const developed = developFrame(patch(v), s, controls);
       const { mean } = stats(adjust(developed, { exposure: 0, temperature: 0, tint: 0, auto: { status: "corrected", white: [1, 1, 1], curves } }));
       const spread = Math.max(...mean) - Math.min(...mean);
@@ -426,4 +426,16 @@ test("auto white balance keeps most of a scene's own colour", () => {
   const developed = developFrame(image, liminal, DEFAULT_CONTROLS);
   const { mean } = stats(adjust(developed, { exposure: 0, temperature: 0, tint: 0, auto: autoWhiteBalance(developed, curves) }));
   assert.ok(mean[2] > mean[0] + 30, `${mean}`);
+});
+
+test("auto EV protects a bright sky over deep shadows", () => {
+  const image = patch(20);
+  image.data.fill(235, 0, image.data.length / 2);
+  assert.ok(autoExposure(image) < -1.5);
+});
+
+test("redscale lets almost no blue through, and Warmth 640T leans warm", () => {
+  const red = run(180, "redscale").mean, warm = run(118, "warmth").mean;
+  assert.ok(red[0] > red[2] * 3 && red[1] > red[2] * 3, `${red}`);
+  assert.ok(warm[0] - warm[2] > 60, `${warm}`);
 });

@@ -3,7 +3,7 @@
 
 import { FITS } from "./filmFits";
 
-export type FilmStockId = "liminal" | "impossible" | "vision" | "noir" | "portra" | "ektar" | "gold" | "provia"
+export type FilmStockId = "liminal" | "warmth" | "redscale" | "impossible" | "vision" | "noir" | "portra" | "ektar" | "gold" | "provia"
   | "portra160" | "portra800" | "ultramax" | "vision250d" | "e100";
 export type FilmProcess = "negative" | "bw" | "reversal";
 export type Triple = [number, number, number];
@@ -80,6 +80,22 @@ const BASE_STOCKS: FilmStock[] = [
     curve: { ...NEG }, couplers: 0.38, adjacency: 0.12, print: { contrast: 1.03, knee: 0.3, black: 0.995 },
     saturation: 1.17, shadowTint: [0, -0.0004, 0.001], midTint: [-0.005, 0.084, -0.1],
     highlightTint: [-0.048, -0.233, -0.288], reciprocity: 0.9 },
+  // Liminal 640T with its colour mirrored (red and blue swapped). Physical properties are unchanged.
+  { id: "warmth", name: "Warmth 640T", locked: true, autoWhiteBalance: true, descriptor: "Warm-biased 640T, no remjet", process: "negative", speed: 640,
+    balance: [3.85, 1.74, 0.71], sensitivity: [[0.718, 0.272, 0.01], [0, 0.95, 0.05], [0.01, 0, 0.99]],
+    headroom: 6.0, vignette: LENS,
+    halation: 0.4, halationRoute: [1, 0.3, 0.12], rms: [20, 19, 26], cloud: 9, scatter: [11, 8, 6],
+    curve: { ...NEG }, couplers: 0.38, adjacency: 0.12, print: { contrast: 1.03, knee: 0.3, black: 0.995 },
+    saturation: 1.17, shadowTint: [0.001, -0.0004, 0], midTint: [-0.1, 0.084, -0.005],
+    highlightTint: [-0.288, -0.233, -0.048], reciprocity: 0.9 },
+  // Fitted to one day and one night AaronFilm redscale render (see README).
+  { id: "redscale", name: "Redscale 4700K", locked: true, descriptor: "Exposed through the base", process: "negative", speed: 50,
+    balance: [1.08, 0.737, 0.0157], sensitivity: [[1, 0, 0], [0.14, 0.86, 0], [0.5, 0.49, 0.01]],
+    headroom: 7.5, vignette: LENS,
+    halation: 0.1, halationRoute: [1, 0.3, 0.12], rms: [20, 19, 26], cloud: 9, scatter: [11, 8, 6],
+    curve: { ...NEG }, couplers: 0.2, adjacency: 0.12, print: { contrast: 0.8, knee: 0.74, black: 0.98 },
+    saturation: 1.29, shadowTint: [0, 0, 0], midTint: [-0.076, -0.027, 0.045],
+    highlightTint: [-0.3, 0.298, -0.1], reciprocity: 0.9 },
   { id: "impossible", name: "Impossible 640T", descriptor: "Red and blue sensitivity swapped", process: "negative", speed: 640,
     balance: [0.49, 1.12, 2.2], sensitivity: [[0.01, 0.08, 0.91], [0.05, 0.9, 0.05], [0.9, 0.09, 0.01]],
     headroom: 4,

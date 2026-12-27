@@ -12,7 +12,7 @@ An open source film emulator that runs in your browser. Your photos stay on your
 
 ## What it does
 
-- 13 still stocks and 5 Super 8 stocks
+- 15 still stocks and 5 Super 8 stocks
 - Halation, crystal-based grain, couplers and print curves
 - Exposure, development, white balance, grain, halation and shutter controls
 - Developer Mode with tone curves, and a grain microscope
@@ -20,7 +20,9 @@ An open source film emulator that runs in your browser. Your photos stay on your
 - Lossless PNG export, images up to 6000 px on the long side and 16.7 megapixels
 - Camera capture and local image import. Camera RAW needs the full app, not the standalone `index.html`.
 
-Auto exposure can read backlit scenes too dark. Raise EV compensation if it does.
+Auto exposure changes dark photos by at most 0.3 EV, and pulls down about 2 EV for a bright sky over deep shadows. Adjust EV compensation if a backlit subject comes out too dark.
+
+Redscale 4700K is fitted to one day and one night AaronFilm render. The night scene needs about -1.3 EV compensation to match. Liminal 640T night shots now need about -2 EV to match their reference.
 
 ## Run it
 

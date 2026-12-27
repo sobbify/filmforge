@@ -460,8 +460,18 @@ export function autoExposure(source: ImageData): number {
     const lift = Math.max(0, Math.min(1.5, 0.7 * Math.log2(0.8 / peak)));
     // Fade the correction in below 0.12, so a slightly dimmer frame cannot jump by a stop.
     const dim = smooth(clamp((0.12 - average) / 0.08));
-    sceneEv = night * keepDark + (1 - night) * dim * lift;
+    // Dark frames are left close to how they were shot.
+    sceneEv = Math.max(-0.3, Math.min(0.3, night * keepDark + (1 - night) * dim * lift));
   }
+  // A sun or bright sky over deep shadows averages out to "normal", which burns out the sky.
+  // Meter for the highlights there: both the bright and the dark end must be present.
+  const quantile = (share: number) => {
+    let seen = 0, bin = 0;
+    while (bin < 1023 && (seen += histogram[bin]) < count * share) bin++;
+    return bin / 1023;
+  };
+  const backlit = smooth(clamp((quantile(0.95) - 0.55) / 0.2)) * smooth(clamp((0.08 - quantile(0.25)) / 0.05));
+  sceneEv = Math.min(sceneEv, sceneEv * (1 - backlit) - 2 * backlit);
   return Math.max(-2.5, Math.min(1.5, sceneEv));
 }
 
