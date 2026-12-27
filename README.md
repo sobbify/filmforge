@@ -1,13 +1,35 @@
 # filmforge
-A open sourced film emulator.
 
-`index.html` is a standalone build of the app. Open it in a browser; camera RAW needs the full app.
+An open source film emulator that runs in your browser. Your photos stay on your device.
 
-FilmForge is an open-source, browser-local camera and darkroom prototype inspired by the publicly described workflow of AaronFilm. It is written from scratch and does not copy AaronFilm source code, assets, branding, or implementation details.
+**[Try it live](https://sobbify.github.io/filmforge/)**
 
-## What the research established
+| Phone JPEG | Liminal 640T, auto white balance, +0.7 EV |
+| --- | --- |
+| ![Original photo of St. Francis Church, Fort Kochi](docs/before.jpg) | ![The same photo developed with filmforge](docs/after.jpg) |
 
-The public App Store listing describes AaronFilm as an iPhone RAW camera and film darkroom. Its stated workflow is to start from a RAW negative, model how light exposes film and how individual grains develop, scan the finished negative, allow queued development, provide a grain microscope, and export locally. It names Liminal 640T as a tungsten-balanced stock and describes additional color and black-and-white stocks as Pro options. This project uses those public workflow ideas only; the stock names in this prototype are illustrative and are not intended to claim chemical identity or calibration against commercial emulsions.
+## What it does
+
+- 13 still stocks and 5 Super 8 stocks
+- Halation, crystal-based grain, couplers and print curves
+- Exposure, development, white balance, grain, halation and shutter controls
+- Developer Mode with tone curves, and a grain microscope
+- Auto white balance, exposure, temperature and tint at export
+- Lossless PNG export, images up to 6000 px on the long side and 16.7 megapixels
+- Camera capture and local image import. Camera RAW needs the full app, not the standalone `index.html`.
+
+Auto exposure can read backlit scenes too dark. Raise EV compensation if it does.
+
+## Run it
+
+The quickest way is to open `index.html` in a browser. To work on the code (Node 22, pnpm):
+
+```bash
+pnpm install
+pnpm dev        # local dev server
+pnpm build      # production bundle in dist/public
+pnpm test       # film engine tests
+```
 
 ## Film model
 
@@ -23,15 +45,11 @@ The engine is in `client/src/lib/filmEngine.ts`, with stock parameters in `filmS
 
 The grain microscope (`filmMicroscope.ts`) forms the latent image crystal by crystal: log-normal sizes (larger is more sensitive), a Poisson photon count for each, and development at four or more photons or by fog. Its developed fraction matches the renderer's probability tables. It draws a sparse sample and does not reproduce the print's exact noise pattern. Crystal habit (flat or cubic) affects the drawing only.
 
-## Features
-
-Thirteen stocks, local image import up to 6000 px on the long side and 16.7 megapixels, camera capture, selectable full/75%/50%/25% processing size, development in a background worker with live previews at internal processing stages, exposure, development, white balance, grain, halation and shutter controls, Developer Mode with curves, lossless PNG export at the processed dimensions and a grain microscope. Downscaling creates a processing copy and leaves the imported source unchanged. Everything runs in the browser.
-
 ## Stocks and accuracy
 
 Portra 400, Ektar 100, Gold 200 and Provia 100F are informed by manufacturer descriptions and datasheets (see `datasheet-notes.md`). Liminal 640T, Impossible 640T, Vision3 500T and Technoir BW are reference-tuned looks. All numbers are hand-tuned approximations, not measured calibrations.
 
-AaronFilm publishes no technical specification, so nothing here is verified against its output. FilmForge follows only its public description: a no-remjet tungsten stock, crystal development, a scanned negative and no added overlays. It takes already-processed images, not camera RAW.
+AaronFilm publishes no technical specification, so nothing here is verified against its output. FilmForge follows only its public description: a no-remjet tungsten stock, crystal development, a scanned negative and no added overlays.
 
 ## Liminal 640T reference fit
 
@@ -41,23 +59,14 @@ Liminal 640T keeps its original development response (`locked: true`) but shares
 
 Colour and tone for ten stocks (`filmFits.ts`) are fitted to spektrafilm renders built from datasheet curves. Mean colour difference on held-out pixels is about 3-4 delta E (CIE76). This is agreement with another simulation, not with scans of real film. Grain and halation are not part of the fit. spektrafilm is GPL-3.0; check that using its output this way suits your GPL-3.0 release.
 
-## Tests
+## Contributing
 
-```bash
-pnpm test:film
-```
+Issues and pull requests are welcome, especially side-by-side comparisons with real film scans. If you add measured stock data, include the source, measurement method and licence.
 
-## Run locally
+## Background
 
-```bash
-pnpm install
-pnpm dev:static
-```
+Inspired by the publicly described workflow of the AaronFilm app. FilmForge is written from scratch, is not affiliated with AaronFilm, and copies no code or assets from it. Stock names refer to the looks being approximated; FilmForge is not affiliated with their makers.
 
-Then open the printed local Vite URL. For a production bundle:
+## Licence
 
-```bash
-pnpm build:static
-```
-
-The project is licensed under GPL-3.0 (see [LICENSE](LICENSE) and [NOTICE.md](NOTICE.md)). Contributions that add measured stock data should include the source, measurement method, and license for that data.
+GPL-3.0. See [LICENSE](LICENSE) and [NOTICE.md](NOTICE.md).
