@@ -1,0 +1,13 @@
+filmforge is a film camera and photo editor that emulates film stocks. Your photos stay on your device: the app has no internet permission.
+
+Camera:
+* live preview of each stock
+* tap to focus and meter, pinch to zoom, exposure slider
+* flash, self-timer, grid, front and back cameras, volume-key shutter
+
+Editor:
+* open or share any photo into it
+* film controls, auto white balance, exposure, warmth, tint, contrast and saturation
+* crop, straighten, rotate and mirror
+
+The looks are hand-tuned approximations, not measured calibrations. filmforge is not affiliated with any film maker or with AaronFilm.

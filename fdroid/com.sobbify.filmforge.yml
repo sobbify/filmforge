@@ -1,0 +1,25 @@
+Categories:
+  - Multimedia
+License: GPL-3.0-only
+AuthorName: sobbify
+SourceCode: https://github.com/sobbify/filmforge
+IssueTracker: https://github.com/sobbify/filmforge/issues
+
+AutoName: filmforge
+
+RepoType: git
+Repo: https://github.com/sobbify/filmforge.git
+
+Builds:
+  - versionName: 1.0.1
+    versionCode: 10001
+    commit: REPLACE_WITH_FULL_HASH_OF_v1.0.1
+    subdir: android/app
+    gradle:
+      - yes
+    ndk: 27.0.12077973
+
+AutoUpdateMode: Version
+UpdateCheckMode: Tags ^v[0-9]+\.[0-9]+\.[0-9]+$
+CurrentVersion: 1.0.1
+CurrentVersionCode: 10001

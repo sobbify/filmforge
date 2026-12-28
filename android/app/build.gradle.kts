@@ -10,13 +10,15 @@ val keystore: String? = System.getenv("FILMFORGE_KEYSTORE")?.takeIf { it.isNotBl
 android {
     namespace = "com.sobbify.filmforge"
     compileSdk = 35
+    ndkVersion = "27.0.12077973"
 
     defaultConfig {
         applicationId = "com.sobbify.filmforge"
         minSdk = 29
         targetSdk = 35
-        versionCode = System.getenv("GITHUB_RUN_NUMBER")?.toIntOrNull() ?: 1
-        versionName = System.getenv("VERSION_NAME")?.takeIf { it.isNotBlank() } ?: "1.0.0"
+        // Literal values so F-Droid can read them. Bump both before tagging a release.
+        versionCode = 10001
+        versionName = "1.0.1"
         ndk { abiFilters += listOf("arm64-v8a", "armeabi-v7a", "x86_64") }
     }
 
