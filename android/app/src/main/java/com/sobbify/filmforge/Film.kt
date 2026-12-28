@@ -1,0 +1,82 @@
+package com.sobbify.filmforge
+
+import android.graphics.Bitmap
+
+data class Stock(
+    val index: Int,
+    val id: String,
+    val name: String,
+    val descriptor: String,
+    val autoWhiteBalance: Boolean,
+    val vignette: Float,
+)
+
+/** How the film is exposed and developed. */
+data class FilmSettings(
+    val autoExposure: Boolean = true,
+    val exposure: Float = 0f,
+    val development: Float = 0f,
+    val temperature: Float = 0f,
+    val grain: Float = 1f,
+    val clump: Float = 1f,
+    val halation: Float = 1f,
+    val lens: Float = 1f,
+) {
+    fun toArray() = floatArrayOf(
+        if (autoExposure) 1f else 0f, exposure, development, temperature, grain, clump, halation, lens,
+    )
+}
+
+/** Adjustments made to the developed picture. */
+data class Finishing(
+    val autoWhiteBalance: Boolean = false,
+    val exposure: Float = 0f,
+    val temperature: Float = 0f,
+    val tint: Float = 0f,
+    val contrast: Float = 0f,
+    val saturation: Float = 0f,
+) {
+    fun toArray() = floatArrayOf(
+        if (autoWhiteBalance) 1f else 0f, exposure, temperature, tint, contrast, saturation,
+    )
+}
+
+/** A developed frame, kept so finishing sliders do not redevelop it. */
+class Developed(val bitmap: Bitmap, val stock: Stock, val settings: FilmSettings, val usedExposure: Float)
+
+/** The C++ film engine (src/main/cpp). Calls are slow: keep them off the main thread. */
+object Film {
+    const val LUT_SIZE = 17
+
+    init {
+        System.loadLibrary("filmforge")
+    }
+
+    val stocks: List<Stock> by lazy {
+        List(stockCount()) { i ->
+            val v = stockInfo(i)
+            Stock(i, v[0], v[1], v[2], v[3] == "1", v[4].toFloat())
+        }
+    }
+
+    fun develop(source: Bitmap, stock: Stock, settings: FilmSettings): Developed {
+        val out = Bitmap.createBitmap(source.width, source.height, Bitmap.Config.ARGB_8888)
+        val used = develop(source, out, stock.index, settings.toArray())
+        return Developed(out, stock, settings, used)
+    }
+
+    fun finish(developed: Developed, finishing: Finishing): Bitmap {
+        val source = developed.bitmap
+        val out = Bitmap.createBitmap(source.width, source.height, Bitmap.Config.ARGB_8888)
+        finish(source, out, developed.stock.index, developed.settings.toArray(), developed.usedExposure, finishing.toArray())
+        return out
+    }
+
+    private external fun stockCount(): Int
+    private external fun stockInfo(index: Int): Array<String>
+    private external fun develop(source: Bitmap, target: Bitmap, stock: Int, settings: FloatArray): Float
+    private external fun finish(
+        developed: Bitmap, target: Bitmap, stock: Int, settings: FloatArray, usedExposure: Float, finishing: FloatArray,
+    )
+    external fun previewLut(stock: Int, size: Int, balance: Boolean): ByteArray
+}

@@ -1,0 +1,112 @@
+package com.sobbify.filmforge
+
+import android.app.Activity
+import android.content.Context
+import android.graphics.Color
+import android.graphics.Typeface
+import android.graphics.drawable.GradientDrawable
+import android.view.Gravity
+import android.view.View
+import android.view.ViewGroup.LayoutParams.MATCH_PARENT
+import android.view.ViewGroup.LayoutParams.WRAP_CONTENT
+import android.widget.HorizontalScrollView
+import android.widget.LinearLayout
+import android.widget.SeekBar
+import android.widget.TextView
+import kotlin.math.roundToInt
+
+object Ui {
+    val BACKGROUND = Color.rgb(19, 18, 17)
+    val TEXT = Color.rgb(241, 235, 222)
+    val MUTED = Color.rgb(150, 144, 132)
+    val ACCENT = Color.rgb(255, 122, 69)
+
+    fun Context.dp(value: Int) = (value * resources.displayMetrics.density).roundToInt()
+
+    fun Context.label(text: String, size: Float = 13f, color: Int = TEXT) = TextView(this).apply {
+        this.text = text
+        textSize = size
+        setTextColor(color)
+        typeface = Typeface.MONOSPACE
+    }
+
+    fun Context.chip(text: String, onClick: (TextView) -> Unit) = label(text).apply {
+        gravity = Gravity.CENTER
+        minHeight = dp(44)
+        minWidth = dp(48)
+        setPadding(dp(12), dp(6), dp(12), dp(6))
+        setSelectedLook(false)
+        setOnClickListener { onClick(this) }
+    }
+
+    fun TextView.setSelectedLook(selected: Boolean) {
+        val context = context
+        background = GradientDrawable().apply {
+            cornerRadius = context.dp(22).toFloat()
+            setColor(if (selected) ACCENT else Color.rgb(38, 36, 33))
+        }
+        setTextColor(if (selected) BACKGROUND else TEXT)
+        isSelected = selected
+    }
+
+    fun Context.row(vararg children: View) = LinearLayout(this).apply {
+        orientation = LinearLayout.HORIZONTAL
+        gravity = Gravity.CENTER_VERTICAL
+        children.forEach { child ->
+            addView(child, LinearLayout.LayoutParams(WRAP_CONTENT, WRAP_CONTENT).apply { marginEnd = dp(8) })
+        }
+    }
+
+    fun Context.strip(content: LinearLayout) = HorizontalScrollView(this).apply {
+        isHorizontalScrollBarEnabled = false
+        setPadding(dp(12), dp(4), dp(12), dp(4))
+        addView(content)
+    }
+
+    /** A named slider over [min]..[max] that reports values as it moves. */
+    fun Context.slider(
+        name: String, min: Float, max: Float, value: Float, step: Float,
+        format: (Float) -> String, onChange: (Float) -> Unit,
+    ): View {
+        val title = label(name, 12f, MUTED)
+        val reading = label(format(value), 12f)
+        val bar = SeekBar(this).apply {
+            this.max = ((max - min) / step).roundToInt()
+            progress = ((value - min) / step).roundToInt()
+            setOnSeekBarChangeListener(object : SeekBar.OnSeekBarChangeListener {
+                override fun onProgressChanged(seekBar: SeekBar, progress: Int, fromUser: Boolean) {
+                    if (!fromUser) return
+                    val v = min + progress * step
+                    reading.text = format(v)
+                    onChange(v)
+                }
+                override fun onStartTrackingTouch(seekBar: SeekBar) {}
+                override fun onStopTrackingTouch(seekBar: SeekBar) {}
+            })
+        }
+        return LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER_VERTICAL
+            setPadding(dp(16), 0, dp(16), 0)
+            minimumHeight = dp(40)
+            addView(title, LinearLayout.LayoutParams(dp(92), WRAP_CONTENT))
+            addView(bar, LinearLayout.LayoutParams(0, WRAP_CONTENT, 1f))
+            addView(reading, LinearLayout.LayoutParams(dp(54), WRAP_CONTENT))
+            layoutParams = LinearLayout.LayoutParams(MATCH_PARENT, WRAP_CONTENT)
+        }
+    }
+
+    /** Keeps content clear of the status and navigation bars, which Android 15 draws over apps. */
+    @Suppress("DEPRECATION")
+    fun Activity.setContentInsideBars(view: View) {
+        view.setBackgroundColor(BACKGROUND)
+        view.setOnApplyWindowInsetsListener { v, insets ->
+            v.setPadding(
+                insets.systemWindowInsetLeft, insets.systemWindowInsetTop,
+                insets.systemWindowInsetRight, insets.systemWindowInsetBottom,
+            )
+            insets
+        }
+        setContentView(view)
+    }
+}

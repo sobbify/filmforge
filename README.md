@@ -6,6 +6,8 @@ An open source film emulator that runs in your browser. Your photos stay on your
 
 **[Try it live](https://sobbify.github.io/filmforge/)**
 
+There is also a native **Android app** with a film camera and editor: see [android/README.md](android/README.md).
+
 | Phone JPEG | Liminal 640T, auto white balance, +0.7 EV |
 | --- | --- |
 | ![Original photo of St. Francis Church, Fort Kochi](docs/before.jpg) | ![The same photo developed with filmforge](docs/after.jpg) |
