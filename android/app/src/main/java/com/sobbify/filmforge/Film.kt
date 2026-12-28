@@ -35,6 +35,8 @@ data class Finishing(
     val tint: Float = 0f,
     val contrast: Float = 0f,
     val saturation: Float = 0f,
+    /** How much of the auto white balance to keep, 0..1. */
+    val wbStrength: Float = 1f,
 ) {
     fun toArray() = floatArrayOf(
         if (autoWhiteBalance) 1f else 0f, exposure, temperature, tint, contrast, saturation,
@@ -66,6 +68,14 @@ object Film {
     }
 
     fun finish(developed: Developed, finishing: Finishing): Bitmap {
+        if (finishing.autoWhiteBalance && finishing.wbStrength < 1f) {
+            val full = finish(developed, finishing.copy(wbStrength = 1f))
+            val none = finish(developed, finishing.copy(autoWhiteBalance = false))
+            // Drawing one over the other with this alpha blends the two.
+            val paint = android.graphics.Paint().apply { alpha = (finishing.wbStrength * 255).toInt() }
+            android.graphics.Canvas(none).drawBitmap(full, 0f, 0f, paint)
+            return none
+        }
         val source = developed.bitmap
         val out = Bitmap.createBitmap(source.width, source.height, Bitmap.Config.ARGB_8888)
         finish(source, out, developed.stock.index, developed.settings.toArray(), developed.usedExposure, finishing.toArray())

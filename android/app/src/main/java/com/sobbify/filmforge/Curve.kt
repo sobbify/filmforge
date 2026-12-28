@@ -47,7 +47,23 @@ object Curve {
 }
 
 /** Changes made to the photo before the film sees it, each -1..1. */
-data class Prep(val warmth: Float = 0f, val shadows: Float = 0f, val highlights: Float = 0f) {
+data class Prep(val warmth: Float = 0f, val shadows: Float = 0f, val highlights: Float = 0f,
+                val autoWb: Boolean = false) {
+    /** Gains that pull the average of the unclipped pixels toward grey, held back so sunsets stay warm. */
+    private fun greyWorld(source: Bitmap): FloatArray {
+        val small = Bitmap.createScaledBitmap(source, 64, 64, true)
+        val pixels = IntArray(64 * 64)
+        small.getPixels(pixels, 0, 64, 0, 0, 64, 64)
+        val sum = DoubleArray(3)
+        for (c in pixels) {
+            val rgb = intArrayOf(Color.red(c), Color.green(c), Color.blue(c))
+            if (rgb.all { it in 8..247 }) for (k in 0..2) sum[k] += rgb[k].toDouble()
+        }
+        if (sum.any { it == 0.0 }) return floatArrayOf(1f, 1f, 1f)
+        val grey = sum.average()
+        return FloatArray(3) { Math.pow(grey / sum[it], 0.7).toFloat().coerceIn(0.8f, 1.25f) }
+    }
+
     fun apply(source: Bitmap): Bitmap {
         if (this == Prep()) return source
         fun lut(gain: Float) = IntArray(256) {
@@ -55,7 +71,8 @@ data class Prep(val warmth: Float = 0f, val shadows: Float = 0f, val highlights:
             val toned = v + 0.25f * shadows * (1 - v) * (1 - v) * (1 - v) + 0.25f * highlights * v * v * v
             (toned * gain).coerceIn(0f, 1f).times(255).roundToInt()
         }
-        return Curve.remap(source, lut(1 + 0.15f * warmth), lut(1f), lut(1 - 0.15f * warmth))
+        val wb = if (autoWb) greyWorld(source) else floatArrayOf(1f, 1f, 1f)
+        return Curve.remap(source, lut(wb[0] * (1 + 0.15f * warmth)), lut(wb[1]), lut(wb[2] * (1 - 0.15f * warmth)))
     }
 }
 

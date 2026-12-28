@@ -161,6 +161,11 @@ class EditorActivity : Activity() {
         fun prep(name: String, value: Float, set: Prep.(Float) -> Prep) {
             panel.addView(slider(name, -1f, 1f, value, 0.05f, ::signed) { change(edit.copy(prep = edit.prep.set(it))) })
         }
+        val auto = chip("Auto WB before film") {
+            change(edit.copy(prep = edit.prep.copy(autoWb = !edit.prep.autoWb)))
+            it.setSelectedLook(edit.prep.autoWb)
+        }.apply { setSelectedLook(edit.prep.autoWb) }
+        panel.addView(row(auto))
         prep("Warmth", edit.prep.warmth) { copy(warmth = it) }
         prep("Shadows", edit.prep.shadows) { copy(shadows = it) }
         prep("Highlights", edit.prep.highlights) { copy(highlights = it) }
@@ -216,6 +221,7 @@ class EditorActivity : Activity() {
             })
         }
         val a = edit.finishing
+        adjust("Auto WB strength", 0f, 1f, a.wbStrength, 0.05f, ::percent) { copy(wbStrength = it) }
         adjust("Exposure", -2f, 2f, a.exposure, 0.1f, ::signed) { copy(exposure = it) }
         adjust("Warmth", -100f, 100f, a.temperature, 1f, ::whole) { copy(temperature = it) }
         adjust("Tint", -100f, 100f, a.tint, 1f, ::whole) { copy(tint = it) }
