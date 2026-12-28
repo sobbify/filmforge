@@ -15,6 +15,9 @@ Android asks you to allow installs from your browser the first time. Needs Andro
   the picture without the film.
 - **Editor:** open or share any photo into it. All stocks, film controls, auto white balance,
   exposure, warmth, tint, contrast, saturation, crop with fixed shapes, straighten, rotate and mirror.
+- **Video:** record up to 60 seconds in any stock, or import a clip. Every frame is developed
+  with the full engine, with optional dust, scan lines, glitches and jitter at 16 to 30 frames a
+  second. Developing takes many times longer than the clip. Videos go to `Movies/FilmForge`.
 - Shots go to `Pictures/FilmForge`, with the untouched camera JPEG in `Originals`. No internet
   permission.
 

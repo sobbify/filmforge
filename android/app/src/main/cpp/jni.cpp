@@ -69,6 +69,7 @@ film::Controls controlsFrom(const float *v) {
   c.clump = v[5];
   c.halation = v[6];
   c.lens = v[7];
+  c.seed = uint32_t(v[8]);
   return c;
 }
 }  // namespace
@@ -97,8 +98,8 @@ JNIEXPORT jfloat JNICALL Java_com_sobbify_filmforge_Film_develop(
     JNIEnv *env, jobject, jobject source, jobject target, jint index, jfloatArray settings) {
   float used = 0;
   guarded(env, [&] {
-    float v[8];
-    env->GetFloatArrayRegion(settings, 0, 8, v);
+    float v[9];
+    env->GetFloatArrayRegion(settings, 0, 9, v);
     film::Controls controls = controlsFrom(v);
     const film::Image input = read(env, source);
     if (controls.autoExposure) controls.exposure += film::autoExposure(input);
@@ -113,8 +114,8 @@ JNIEXPORT void JNICALL Java_com_sobbify_filmforge_Film_finish(
     JNIEnv *env, jobject, jobject developed, jobject target, jint index, jfloatArray settings,
     jfloat usedExposure, jfloatArray finishing) {
   guarded(env, [&] {
-    float v[8], f[6];
-    env->GetFloatArrayRegion(settings, 0, 8, v);
+    float v[9], f[6];
+    env->GetFloatArrayRegion(settings, 0, 9, v);
     env->GetFloatArrayRegion(finishing, 0, 6, f);
     film::Image image = read(env, developed);
     film::WhiteBalance balance;

@@ -19,6 +19,8 @@ import android.widget.BaseAdapter
 import android.widget.GridView
 import android.widget.ImageView
 import android.widget.LinearLayout
+import android.widget.FrameLayout
+import android.widget.VideoView
 import com.sobbify.filmforge.Ui.dp
 import com.sobbify.filmforge.Ui.icon
 import com.sobbify.filmforge.Ui.label
@@ -71,9 +73,19 @@ class GalleryActivity : Activity() {
         }
         if (open != null) {
             screen.addView(header(""), LinearLayout.LayoutParams(MATCH_PARENT, dp(64)))
-            val picture = ZoomView(this)
-            runCatching { picture.setImageBitmap(Photos.decode(this, open, 3072)) }
-            screen.addView(picture, LinearLayout.LayoutParams(MATCH_PARENT, 0, 1f))
+            val video = Photos.isVideo(open)
+            val picture: View = if (video) {
+                VideoView(this).apply {
+                    setVideoURI(open)
+                    setOnPreparedListener { it.isLooping = true; start() }
+                    setOnClickListener { if (isPlaying) pause() else start() }
+                }
+            } else {
+                ZoomView(this).apply { runCatching { setImageBitmap(Photos.decode(context, open, 3072)) } }
+            }
+            screen.addView(FrameLayout(this).apply {
+                addView(picture, FrameLayout.LayoutParams(MATCH_PARENT, MATCH_PARENT, Gravity.CENTER))
+            }, LinearLayout.LayoutParams(MATCH_PARENT, 0, 1f))
             val dock = LinearLayout(this).apply {
                 background = rounded(Ui.SURFACE, 40)
                 setPadding(dp(8), dp(4), dp(8), dp(4))
@@ -81,11 +93,11 @@ class GalleryActivity : Activity() {
                     Ui.Tile(context, res, name).apply { minimumWidth = 0; setOnClickListener { run() } },
                     LinearLayout.LayoutParams(0, WRAP_CONTENT, 1f),
                 )
-                action("Edit", R.drawable.ic_edit) { startActivity(Intent(context, EditorActivity::class.java).setData(open)) }
+                if (!video) action("Edit", R.drawable.ic_edit) { startActivity(Intent(context, EditorActivity::class.java).setData(open)) }
                 action("Share", R.drawable.ic_share) {
-                    val send = Intent(Intent.ACTION_SEND).setType("image/*").putExtra(Intent.EXTRA_STREAM, open)
+                    val send = Intent(Intent.ACTION_SEND).setType(if (video) "video/*" else "image/*").putExtra(Intent.EXTRA_STREAM, open)
                         .addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
-                    startActivity(Intent.createChooser(send, "Share photo"))
+                    startActivity(Intent.createChooser(send, "Share"))
                 }
                 action("Delete", R.drawable.ic_delete) { confirm(listOf(open)) }
             }
@@ -103,7 +115,7 @@ class GalleryActivity : Activity() {
             })
             screen.addView(header("Gallery", *actions.toTypedArray()), LinearLayout.LayoutParams(MATCH_PARENT, dp(72)))
             if (items.isEmpty()) {
-                screen.addView(label("No photos yet.", 22f, Ui.MUTED).apply {
+                screen.addView(label("Nothing here yet.", 22f, Ui.MUTED).apply {
                     typeface = serif()
                     gravity = Gravity.CENTER
                 }, LinearLayout.LayoutParams(MATCH_PARENT, 0, 1f))
@@ -138,7 +150,7 @@ class GalleryActivity : Activity() {
             startIntentSenderForResult(request.intentSender, 1, null, 0, 0, 0)
             return
         }
-        AlertDialog.Builder(this).setMessage("Delete ${uris.size} photo(s)?")
+        AlertDialog.Builder(this).setMessage("Delete ${uris.size} item(s)?")
             .setNegativeButton("Cancel", null)
             .setPositiveButton("Delete") { _, _ ->
                 uris.forEach { runCatching { contentResolver.delete(it, null, null) } }
@@ -158,11 +170,21 @@ class GalleryActivity : Activity() {
                 clipToOutline = true
             }
             view.setImageBitmap(runCatching { contentResolver.loadThumbnail(items[i], Size(300, 300), null) }.getOrNull())
+            view.contentDescription = if (Photos.isVideo(items[i])) "Video" else "Photo"
             val chosen = items[i] in selected
             view.alpha = if (chosen) 0.55f else 1f
-            view.foreground = if (!chosen) null else GradientDrawable().apply {
-                cornerRadius = dp(16).toFloat()
-                setStroke(dp(3), Ui.ACCENT)
+            view.foreground = when {
+                chosen -> GradientDrawable().apply {
+                    cornerRadius = dp(16).toFloat()
+                    setStroke(dp(3), Ui.ACCENT)
+                }
+                // A red dot marks the videos.
+                Photos.isVideo(items[i]) -> android.graphics.drawable.LayerDrawable(arrayOf(Ui.circle(Ui.ACCENT))).apply {
+                    setLayerSize(0, dp(10), dp(10))
+                    setLayerGravity(0, Gravity.BOTTOM or Gravity.END)
+                    setLayerInset(0, 0, 0, dp(10), dp(10))
+                }
+                else -> null
             }
             return view
         }

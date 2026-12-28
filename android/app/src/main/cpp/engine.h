@@ -19,6 +19,8 @@ struct Controls {
   double exposure = 0, development = 0, temperature = 0, grain = 1, clump = 1, halation = 1, lens = 1;
   double shutter = 1.0 / 60;
   bool autoExposure = false;
+  /** Moves the grain between video frames that look alike. Zero for photos. */
+  uint32_t seed = 0;
 };
 
 using Progress = std::function<void(double)>;

@@ -21,9 +21,11 @@ data class FilmSettings(
     val clump: Float = 1f,
     val halation: Float = 1f,
     val lens: Float = 1f,
+    /** Moves the grain between video frames. Zero for photos. */
+    val seed: Int = 0,
 ) {
     fun toArray() = floatArrayOf(
-        if (autoExposure) 1f else 0f, exposure, development, temperature, grain, clump, halation, lens,
+        if (autoExposure) 1f else 0f, exposure, development, temperature, grain, clump, halation, lens, seed.toFloat(),
     )
 }
 

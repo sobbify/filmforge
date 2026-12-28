@@ -2,6 +2,12 @@
 <manifest xmlns:android="http://schemas.android.com/apk/res/android">
 
     <uses-permission android:name="android.permission.CAMERA" />
+    <!-- Video sound, and finishing a clip with the screen off. -->
+    <uses-permission android:name="android.permission.RECORD_AUDIO" />
+    <uses-permission android:name="android.permission.FOREGROUND_SERVICE" />
+    <uses-permission android:name="android.permission.FOREGROUND_SERVICE_DATA_SYNC" />
+    <uses-permission android:name="android.permission.WAKE_LOCK" />
+    <uses-feature android:name="android.hardware.microphone" android:required="false" />
     <!-- Not required, so devices without a camera can still use the editor. -->
     <uses-feature android:name="android.hardware.camera.any" android:required="false" />
 
@@ -36,5 +42,6 @@
             </intent-filter>
         </activity>
         <activity android:name=".GalleryActivity" android:screenOrientation="portrait" />
+        <service android:name=".VideoService" android:exported="false" android:foregroundServiceType="dataSync" />
     </application>
 </manifest>

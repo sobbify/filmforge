@@ -33,6 +33,9 @@ import com.sobbify.filmforge.Ui.circle
 import com.sobbify.filmforge.Ui.dp
 import com.sobbify.filmforge.Ui.icon
 import com.sobbify.filmforge.Ui.label
+import com.sobbify.filmforge.Ui.mono
+import com.sobbify.filmforge.Ui.sheet
+import com.sobbify.filmforge.Ui.sheetRow
 import com.sobbify.filmforge.Ui.serif
 import com.sobbify.filmforge.Ui.weight
 import com.sobbify.filmforge.Ui.pill
@@ -90,6 +93,30 @@ class CameraActivity : Activity() {
     private var zoom = 1f
     private var deviceDegrees = 0
     private var busy = false
+    private var videoMode = false
+    private var recording = false
+    private var recordedSeconds = 0
+    private var videoRate = 24
+    private val fx = BooleanArray(4) // dust, scan lines, glitch, jitter
+    private lateinit var photoTiles: LinearLayout
+    private lateinit var videoTiles: LinearLayout
+    private lateinit var modePhoto: TextView
+    private lateinit var modeVideo: TextView
+    private lateinit var videoStatus: TextView
+    private lateinit var recordTime: TextView
+    private lateinit var shutterDot: View
+    private val fxNames = listOf("Dust", "Scan lines", "Glitch", "Jitter")
+    private val look get() = VideoLook(
+        if (fx[0]) 0.8f else 0f, if (fx[1]) 0.7f else 0f, if (fx[2]) 0.7f else 0f, if (fx[3]) 0.8f else 0f, videoRate,
+    )
+    private val clock = object : Runnable {
+        override fun run() {
+            if (!recording) return
+            recordTime.text = String.format("● %d:%02d", recordedSeconds / 60, recordedSeconds % 60)
+            // Long clips take very long to develop, so recording stops by itself.
+            if (recordedSeconds++ >= MAX_CLIP_SECONDS) stopRecording() else main.postDelayed(this, 1000)
+        }
+    }
     private var askedPermission = false
 
     private val stock get() = Film.stocks[stockIndex]
@@ -106,12 +133,15 @@ class CameraActivity : Activity() {
         super.onCreate(savedInstanceState)
         stockIndex = Film.stocks.indexOfFirst { it.id == prefs.getString("stock", "portra") }.coerceAtLeast(0)
         exportSize = prefs.getInt("size", 2048)
+        videoRate = prefs.getInt("fps", 24)
+        fx.indices.forEach { fx[it] = prefs.getBoolean("fx$it", true) }
         camera = CameraController(this, ::onCameraReady) { message ->
             busy = false
             toast(message)
         }
         buildScreen()
         selectStock(stockIndex)
+        setVideoMode(prefs.getBoolean("video", false))
     }
 
     @SuppressLint("ClickableViewAccessibility")
@@ -186,6 +216,34 @@ class CameraActivity : Activity() {
                 addView(tile, LinearLayout.LayoutParams(0, dp(92), 1f))
             }
         }
+        photoTiles = tiles
+        fun tileRow() = LinearLayout(this).apply {
+            showDividers = LinearLayout.SHOW_DIVIDER_MIDDLE
+            setDividerDrawable(android.graphics.drawable.GradientDrawable().apply { setColor(Ui.LINE); setSize(dp(1), dp(1)) })
+        }
+        val fxIcons = listOf(R.drawable.ic_grain, R.drawable.ic_tune, R.drawable.ic_stack, R.drawable.ic_film)
+        val effects = tileRow()
+        fxNames.forEachIndexed { i, name ->
+            effects.addView(Ui.Tile(this, fxIcons[i], name).apply {
+                minimumWidth = 0
+                set(on = fx[i])
+                setOnClickListener {
+                    fx[i] = !fx[i]
+                    prefs.edit().putBoolean("fx$i", fx[i]).apply()
+                    set(on = fx[i])
+                    announce(name + if (fx[i]) " on" else " off")
+                }
+            }, LinearLayout.LayoutParams(0, dp(84), 1f))
+        }
+        videoTiles = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            addView(effects)
+            addView(pill("$videoRate frames a second", Color.TRANSPARENT) {
+                videoRate = when (videoRate) { 16 -> 18; 18 -> 24; 24 -> 30; else -> 16 }
+                prefs.edit().putInt("fps", videoRate).apply()
+                it.text = "$videoRate frames a second"
+            })
+        }
         quick = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
             visibility = View.GONE
@@ -193,6 +251,7 @@ class CameraActivity : Activity() {
             background = rounded(Color.argb(225, 20, 20, 20), 28)
             setPadding(0, 0, 0, dp(8))
             addView(tiles)
+            addView(videoTiles)
             addView(exposureHolder)
         }
         frame.addView(quick, FrameLayout.LayoutParams(MATCH_PARENT, WRAP_CONTENT, Gravity.BOTTOM).apply {
@@ -225,6 +284,40 @@ class CameraActivity : Activity() {
             addView(View(context), LinearLayout.LayoutParams(0, 1, 1f))
             addView(moreButton)
         }
+        fun modeName(text: String, video: Boolean) = label(text, 14f).apply {
+            gravity = Gravity.CENTER
+            setOnClickListener { if (!recording && !busy) setVideoMode(video) }
+        }
+        modePhoto = modeName("Photo", false)
+        modeVideo = modeName("Video", true)
+        val modes = LinearLayout(this).apply {
+            background = rounded(Ui.SURFACE, 20)
+            setPadding(dp(3), dp(3), dp(3), dp(3))
+            addView(modePhoto, LinearLayout.LayoutParams(dp(64), dp(34)))
+            addView(modeVideo, LinearLayout.LayoutParams(dp(64), dp(34)))
+        }
+        recordTime = label("", 13f).apply {
+            typeface = mono()
+            background = rounded(Ui.ACCENT, 8)
+            setPadding(dp(10), dp(6), dp(10), dp(6))
+            visibility = View.GONE
+        }
+        frame.addView(recordTime, FrameLayout.LayoutParams(WRAP_CONTENT, WRAP_CONTENT, Gravity.TOP or Gravity.CENTER_HORIZONTAL).apply { topMargin = dp(64) })
+        videoStatus = label("", 13f).apply {
+            background = rounded(Color.argb(210, 20, 20, 20), 16)
+            setPadding(dp(14), dp(10), dp(14), dp(10))
+            visibility = View.GONE
+            setOnClickListener {
+                sheet("Stop developing?") { dialog ->
+                    addView(context.sheetRow("Stop. The original clip is kept.") {
+                        VideoLab.cancelAll()
+                        dialog.dismiss()
+                    })
+                    addView(context.sheetRow("Keep going") { dialog.dismiss() })
+                }
+            }
+        }
+        frame.addView(videoStatus, FrameLayout.LayoutParams(WRAP_CONTENT, WRAP_CONTENT, Gravity.TOP or Gravity.CENTER_HORIZONTAL).apply { topMargin = dp(108) })
 
         // Film stocks sit where a camera keeps its modes.
         val names = LinearLayout(this).apply { gravity = Gravity.CENTER_VERTICAL }
@@ -258,19 +351,26 @@ class CameraActivity : Activity() {
             background = circle(Ui.RAISED)
             clipToOutline = true
             contentDescription = "Gallery"
-            setOnClickListener { startActivity(Intent(context, GalleryActivity::class.java)) }
+            setOnClickListener { if (!recording) startActivity(Intent(context, GalleryActivity::class.java)) }
             springy()
         }
-        val import = icon(R.drawable.ic_open, "Import a photo") { openEditor(null) }
+        val import = icon(R.drawable.ic_open, "Import") {
+            if (recording) return@icon
+            if (videoMode) pickVideo() else openEditor(null)
+        }
         val flip = icon(R.drawable.ic_flip, "Switch camera") {
-            it.animate().rotationBy(180f).setDuration(220).start()
-            flip()
+            if (!recording) {
+                it.animate().rotationBy(180f).setDuration(220).start()
+                flip()
+            }
         }.apply { background = ripple(circle(Ui.RAISED)) }
-        shutter = View(this).apply {
+        shutterDot = View(this)
+        shutter = FrameLayout(this).apply {
             background = circle(Ui.PAPER)
             contentDescription = "Take photo"
             setOnClickListener { shoot() }
             springy()
+            addView(shutterDot, FrameLayout.LayoutParams(dp(64), dp(64), Gravity.CENTER))
         }
         val controls = LinearLayout(this).apply {
             gravity = Gravity.CENTER_VERTICAL
@@ -286,12 +386,15 @@ class CameraActivity : Activity() {
             cell(flip, dp(54), 1.6f)
         }
         val handle = icon(R.drawable.ic_up, "All films") {
-            showPresets(Lab.latest?.thumbnail ?: sampleScene(), stockIndex, { openEditor(null) }) { selectStock(it.index) }
+            if (!recording) showPresets(Lab.latest?.thumbnail ?: sampleScene(), stockIndex, { openEditor(null) }) { selectStock(it.index) }
         }.apply { background = ripple(rounded(Color.BLACK, 12, Ui.RAISED)) }
 
         val screen = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
-            addView(top, LinearLayout.LayoutParams(MATCH_PARENT, dp(56)))
+            addView(FrameLayout(context).apply {
+                addView(top, FrameLayout.LayoutParams(MATCH_PARENT, MATCH_PARENT))
+                addView(modes, FrameLayout.LayoutParams(WRAP_CONTENT, WRAP_CONTENT, Gravity.CENTER))
+            }, LinearLayout.LayoutParams(MATCH_PARENT, dp(56)))
             addView(FrameLayout(context).apply {
                 addView(frame, FrameLayout.LayoutParams(MATCH_PARENT, MATCH_PARENT, Gravity.CENTER))
             }, LinearLayout.LayoutParams(MATCH_PARENT, 0, 1f))
@@ -303,6 +406,114 @@ class CameraActivity : Activity() {
             })
         }
         setContentInsideBars(screen)
+    }
+
+    private fun setVideoMode(video: Boolean) {
+        videoMode = video
+        prefs.edit().putBoolean("video", video).apply()
+        modePhoto.background = if (video) null else rounded(Ui.RAISED, 17)
+        modeVideo.background = if (video) rounded(Ui.RAISED, 17) else null
+        photoTiles.visibility = if (video) View.GONE else View.VISIBLE
+        videoTiles.visibility = if (video) View.VISIBLE else View.GONE
+        timerButton.visibility = if (video) View.INVISIBLE else View.VISIBLE
+        showShutter()
+        if (video && resumed && checkSelfPermission(Manifest.permission.RECORD_AUDIO) != PackageManager.PERMISSION_GRANTED &&
+            !prefs.getBoolean("askedSound", false)
+        ) {
+            prefs.edit().putBoolean("askedSound", true).apply()
+            requestPermissions(arrayOf(Manifest.permission.RECORD_AUDIO), 2)
+        }
+    }
+
+    /** White for photos, a red dot for video, a red square while recording. */
+    private fun showShutter() {
+        shutterDot.background = when {
+            !videoMode -> null
+            recording -> rounded(Ui.ACCENT, 8)
+            else -> circle(Ui.ACCENT)
+        }
+        val side = if (recording) dp(32) else dp(64)
+        shutterDot.layoutParams = FrameLayout.LayoutParams(side, side, Gravity.CENTER)
+        shutter.contentDescription = when {
+            !videoMode -> "Take photo"
+            recording -> "Stop recording"
+            else -> "Record video"
+        }
+    }
+
+    private fun startRecording() {
+        busy = true
+        if (quick.visibility == View.VISIBLE) toggleQuick()
+        val audio = checkSelfPermission(Manifest.permission.RECORD_AUDIO) == PackageManager.PERMISSION_GRANTED
+        camera.startRecording(deviceDegrees, audio) { began ->
+            busy = false
+            if (!began) return@startRecording toast("This phone could not start recording")
+            recording = true
+            recordedSeconds = 0
+            stockStrip.visibility = View.INVISIBLE
+            recordTime.visibility = View.VISIBLE
+            showShutter()
+            clock.run()
+        }
+    }
+
+    private fun endRecordingLook() {
+        recording = false
+        main.removeCallbacks(clock)
+        stockStrip.visibility = View.VISIBLE
+        recordTime.visibility = View.GONE
+        showShutter()
+    }
+
+    private fun stopRecording() {
+        if (!recording) return
+        endRecordingLook()
+        busy = true
+        val chosen = stock
+        val wanted = look
+        camera.stopRecording { file ->
+            busy = false
+            if (file == null) toast("Nothing was recorded") else keepClip(file, chosen, wanted)
+        }
+    }
+
+    /** Puts the untouched clip in the phone's videos first, so it survives whatever happens next. */
+    private fun keepClip(file: java.io.File, chosen: Stock, wanted: VideoLook) {
+        val app = applicationContext
+        Thread {
+            val saved = runCatching {
+                VideoFrames.publish(app, file, "filmforge_${Photos.stamp()}_original.mp4", "FilmForge/Originals")
+            }.getOrNull()
+            main.post {
+                if (saved == null) {
+                    Toast.makeText(app, "Could not save the clip. Is the storage full?", Toast.LENGTH_LONG).show()
+                } else {
+                    file.delete()
+                    VideoLab.develop(app, saved, chosen, wanted)
+                }
+            }
+        }.start()
+    }
+
+    private fun pickVideo() {
+        startActivityForResult(
+            Intent(Intent.ACTION_OPEN_DOCUMENT).addCategory(Intent.CATEGORY_OPENABLE).setType("video/*"), PICK_VIDEO,
+        )
+    }
+
+    @Suppress("OVERRIDE_DEPRECATION")
+    override fun onActivityResult(requestCode: Int, resultCode: Int, data: Intent?) {
+        val uri = data?.data
+        if (requestCode == PICK_VIDEO && resultCode == RESULT_OK && uri != null) {
+            VideoLab.develop(this, uri, stock, look)
+        }
+    }
+
+    private fun showVideoLab() {
+        val status = VideoLab.status
+        videoStatus.text = status
+        videoStatus.visibility = if (status == null) View.GONE else View.VISIBLE
+        if (status == null) showLatest()
     }
 
     private fun toggleQuick() {
@@ -410,6 +621,7 @@ class CameraActivity : Activity() {
     }
 
     private fun selectStock(index: Int) {
+        if (recording) return // the clip keeps the stock it started with
         stockIndex = index
         prefs.edit().putString("stock", stock.id).apply()
         stockNames.forEachIndexed { i, name ->
@@ -451,6 +663,7 @@ class CameraActivity : Activity() {
     }
 
     override fun onRequestPermissionsResult(requestCode: Int, permissions: Array<out String>, results: IntArray) {
+        if (requestCode != 1) return
         notice.visibility = if (hasPermission()) View.GONE else View.VISIBLE
         openCamera()
     }
@@ -502,7 +715,9 @@ class CameraActivity : Activity() {
 
     private fun shoot() {
         if (!hasPermission()) return requestCamera()
+        if (recording) return stopRecording()
         if (busy) return
+        if (videoMode) return startRecording()
         if (Lab.pending >= 3) return toast("Still developing. One moment.")
         busy = true
         countDown(timerSeconds)
@@ -576,12 +791,20 @@ class CameraActivity : Activity() {
         preview.onResume()
         orientationListener.enable()
         Lab.onChange = ::showLab
+        VideoLab.onChange = ::showVideoLab
+        showVideoLab()
         showLab(null)
         notice.visibility = if (hasPermission()) View.GONE else View.VISIBLE
         if (!hasPermission() && !askedPermission) requestCamera() else openCamera()
     }
 
     override fun onPause() {
+        // Leaving while recording keeps the clip and develops it.
+        if (recording) {
+            endRecordingLook()
+            camera.stopRecordingNow()?.let { keepClip(it, stock, look) }
+        }
+        VideoLab.onChange = null
         resumed = false
         main.removeCallbacks(tick)
         countdown.value = 0
@@ -612,6 +835,9 @@ private class ThreeByFour(context: android.content.Context) : FrameLayout(contex
         )
     }
 }
+
+private const val PICK_VIDEO = 2
+private const val MAX_CLIP_SECONDS = 60
 
 /** Grid lines, the focus ring and the shutter blink. */
 class ViewfinderOverlay(context: android.content.Context) : View(context) {

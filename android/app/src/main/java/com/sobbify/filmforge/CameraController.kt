@@ -18,12 +18,17 @@ import android.hardware.camera2.params.MeteringRectangle
 import android.hardware.camera2.params.OutputConfiguration
 import android.hardware.camera2.params.SessionConfiguration
 import android.media.ImageReader
+import android.media.MediaRecorder
+import android.os.Build
 import android.os.Handler
 import android.os.HandlerThread
 import android.os.Looper
 import android.util.Size
 import android.view.Surface
+import java.io.File
+import java.util.concurrent.CountDownLatch
 import java.util.concurrent.Executor
+import java.util.concurrent.TimeUnit
 import kotlin.math.roundToInt
 
 enum class Flash { OFF, AUTO, ON }
@@ -34,7 +39,7 @@ enum class Flash { OFF, AUTO, ON }
  * and callbacks come back on the main thread.
  */
 class CameraController(
-    context: Context,
+    private val context: Context,
     private val onReady: () -> Unit,
     private val onError: (String) -> Unit,
 ) {
@@ -62,6 +67,10 @@ class CameraController(
 
     var front = false
         private set
+
+    private var recorder: MediaRecorder? = null
+    private var clip: File? = null
+    private var torch = false
 
     private fun <T> read(key: CameraCharacteristics.Key<T>): T? = characteristics?.get(key)
 
@@ -131,7 +140,7 @@ class CameraController(
             ?: sizes.filter { it.width <= maxWidth }.maxByOrNull { it.width * it.height }
             ?: sizes.first()
 
-    private fun startSession(camera: CameraDevice, mine: Int) {
+    private fun startSession(camera: CameraDevice, mine: Int, fresh: Boolean = true) {
         val previewSurface = surface ?: return
         val photos = reader ?: return
         try {
@@ -144,7 +153,8 @@ class CameraController(
                         set(CaptureRequest.CONTROL_AF_MODE, CaptureRequest.CONTROL_AF_MODE_CONTINUOUS_PICTURE)
                     }
                     repeat()
-                    main.post { if (mine == generation) onReady() }
+                    // Returning from a recording keeps the zoom and exposure shown.
+                    if (fresh) main.post { if (mine == generation) onReady() }
                 }
                 override fun onConfigureFailed(failed: CameraCaptureSession) = report(mine, "Could not start the preview")
             }
@@ -171,11 +181,15 @@ class CameraController(
 
     private fun applySettings(request: CaptureRequest.Builder) {
         cropRegion()?.let { request.set(CaptureRequest.SCALER_CROP_REGION, it) }
+        request.set(
+            CaptureRequest.FLASH_MODE,
+            if (torch && flash != Flash.OFF) CaptureRequest.FLASH_MODE_TORCH else CaptureRequest.FLASH_MODE_OFF,
+        )
         request.set(CaptureRequest.CONTROL_AE_EXPOSURE_COMPENSATION, exposureSteps)
         request.set(
             CaptureRequest.CONTROL_AE_MODE,
             when {
-                !hasFlash || flash == Flash.OFF -> CaptureRequest.CONTROL_AE_MODE_ON
+                !hasFlash || torch || flash == Flash.OFF -> CaptureRequest.CONTROL_AE_MODE_ON
                 flash == Flash.AUTO -> CaptureRequest.CONTROL_AE_MODE_ON_AUTO_FLASH
                 else -> CaptureRequest.CONTROL_AE_MODE_ON_ALWAYS_FLASH
             },
@@ -325,7 +339,149 @@ class CameraController(
         }
     }
 
+    /** The largest 4:3 recording up to 1920 wide, then plain 1080p and 720p. */
+    private fun videoSizes(): List<Size> {
+        val offered = read(CameraCharacteristics.SCALER_STREAM_CONFIGURATION_MAP)
+            ?.getOutputSizes(MediaRecorder::class.java)?.toList().orEmpty()
+        val fourByThree = offered.filter { it.width <= 1920 && it.width * 3 == it.height * 4 }
+            .sortedByDescending { it.width }.take(2)
+        return fourByThree + listOf(Size(1920, 1080), Size(1280, 720)).filter { it in offered }
+    }
+
+    @Suppress("DEPRECATION")
+    private fun prepare(size: Size, file: File, hint: Int, audio: Boolean): MediaRecorder {
+        val made = if (Build.VERSION.SDK_INT >= 31) MediaRecorder(context) else MediaRecorder()
+        try {
+            if (audio) made.setAudioSource(MediaRecorder.AudioSource.CAMCORDER)
+            made.setVideoSource(MediaRecorder.VideoSource.SURFACE)
+            made.setOutputFormat(MediaRecorder.OutputFormat.MPEG_4)
+            made.setVideoEncoder(MediaRecorder.VideoEncoder.H264)
+            made.setVideoSize(size.width, size.height)
+            made.setVideoFrameRate(30)
+            made.setVideoEncodingBitRate(50_000_000)
+            if (audio) {
+                made.setAudioEncoder(MediaRecorder.AudioEncoder.AAC)
+                made.setAudioSamplingRate(48_000)
+                made.setAudioEncodingBitRate(256_000)
+            }
+            made.setOrientationHint(hint)
+            made.setOutputFile(file.path)
+            made.prepare()
+        } catch (e: Exception) {
+            made.release()
+            throw e
+        }
+        return made
+    }
+
+    /** [degrees] is as for [takePicture]. [started] hears whether recording began. */
+    fun startRecording(degrees: Int, audio: Boolean, started: (Boolean) -> Unit) = handler.post {
+        val camera = device
+        val view = surface
+        if (camera == null || view == null || recorder != null) {
+            main.post { started(false) }
+            return@post
+        }
+        val sensor = read(CameraCharacteristics.SENSOR_ORIENTATION) ?: 90
+        val hint = (sensor + (if (front) -degrees else degrees) + 360) % 360
+        record(camera, view, videoSizes(), hint, audio, generation, started)
+    }
+
+    /** Tries each size in turn, since phones differ in what they can record. */
+    private fun record(
+        camera: CameraDevice, view: Surface, sizes: List<Size>, hint: Int, audio: Boolean, mine: Int,
+        started: (Boolean) -> Unit,
+    ) {
+        if (mine != generation) return
+        val size = sizes.firstOrNull() ?: run {
+            startSession(camera, mine, fresh = false)
+            main.post { started(false) }
+            return
+        }
+        fun next() {
+            discard()
+            record(camera, view, sizes.drop(1), hint, audio, mine, started)
+        }
+        try {
+            val file = File.createTempFile("clip", ".mp4", context.cacheDir)
+            clip = file
+            val made = prepare(size, file, hint, audio)
+            recorder = made
+            val input = made.surface
+            val callback = object : CameraCaptureSession.StateCallback() {
+                override fun onConfigured(configured: CameraCaptureSession) {
+                    if (mine != generation) return
+                    try {
+                        session = configured
+                        preview = camera.createCaptureRequest(CameraDevice.TEMPLATE_RECORD).apply {
+                            addTarget(view)
+                            addTarget(input)
+                            set(CaptureRequest.CONTROL_AF_MODE, CaptureRequest.CONTROL_AF_MODE_CONTINUOUS_VIDEO)
+                        }
+                        torch = true
+                        repeat()
+                        made.start()
+                        main.post { started(true) }
+                    } catch (e: Exception) {
+                        next()
+                    }
+                }
+                override fun onConfigureFailed(failed: CameraCaptureSession) = next()
+            }
+            session?.close()
+            camera.createCaptureSession(
+                SessionConfiguration(
+                    SessionConfiguration.SESSION_REGULAR,
+                    listOf(OutputConfiguration(view), OutputConfiguration(input)), executor, callback,
+                ),
+            )
+        } catch (e: Exception) {
+            next()
+        }
+    }
+
+    private fun discard() {
+        runCatching { recorder?.release() }
+        recorder = null
+        clip?.delete()
+        clip = null
+    }
+
+    /** Ends the clip. Null when nothing usable was recorded. */
+    private fun finishClip(): File? {
+        val made = recorder ?: return null
+        val file = clip
+        recorder = null
+        clip = null
+        torch = false
+        val kept = runCatching { made.stop() }.isSuccess
+        made.release()
+        if (!kept) file?.delete()
+        return file.takeIf { kept }
+    }
+
+    fun stopRecording(done: (File?) -> Unit) = handler.post {
+        runCatching { session?.stopRepeating() }
+        val file = finishClip()
+        device?.let { startSession(it, generation, fresh = false) }
+        main.post { done(file) }
+    }
+
+    /** Like [stopRecording], for when the app is leaving: blocks until the file is closed. */
+    fun stopRecordingNow(): File? {
+        val result = arrayOfNulls<File>(1)
+        val latch = CountDownLatch(1)
+        handler.post {
+            result[0] = finishClip()
+            latch.countDown()
+        }
+        latch.await(3, TimeUnit.SECONDS)
+        return result[0]
+    }
+
     fun close() {
+        torch = false
+        handler.post { discard() } // a recording that was still starting
         generation++
         handler.removeCallbacks(meteringTimeout)
         awaitingExposure = false

@@ -518,7 +518,7 @@ Image develop(const Image &source, const Stock &stock, const Controls &controls,
     const double sigma = stock.cloud / 2, clumpSigma = 2.5 * stock.cloud;
     const double k = 0.6 * std::max(0.0, controls.clump);
     auto usable = [&](double um) { return um / pitch >= 0.25 ? um : 0.0; };
-    const uint32_t seed = frameSeed(source);
+    const uint32_t seed = frameSeed(source) + controls.seed;
     const int coverage = grainCoverage(stock);
     const double sign = stock.process == Process::Reversal || stock.silverReversal ? -1 : 1;
     for (int c = 0; c < layers; c++) {
