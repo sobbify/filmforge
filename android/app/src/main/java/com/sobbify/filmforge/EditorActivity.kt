@@ -35,10 +35,11 @@ import kotlin.math.min
 
 /** Develops any photo: film settings, adjustments and crop tools. The source file is never changed. */
 class EditorActivity : Activity() {
-    private enum class Tab { FILM, ADJUST, CROP }
+    private enum class Tab { FILM, ADJUST, CURVE, CROP }
 
     /** Everything that decides what the picture looks like. */
-    private data class Edit(val geometry: Geometry, val stock: Stock, val film: FilmSettings, val finishing: Finishing)
+    private data class Edit(val geometry: Geometry, val stock: Stock, val film: FilmSettings, val finishing: Finishing,
+                            val curve: List<Float> = Curve.IDENTITY)
 
     private val main = Handler(Looper.getMainLooper())
     private val worker = Executors.newSingleThreadExecutor()
@@ -93,13 +94,7 @@ class EditorActivity : Activity() {
         picture = ImageView(this).apply {
             scaleType = ImageView.ScaleType.FIT_CENTER
             contentDescription = "Preview. Hold to see the original."
-            setOnTouchListener { _, event ->
-                when (event.actionMasked) {
-                    MotionEvent.ACTION_DOWN -> before?.let { setImageBitmap(it) }
-                    MotionEvent.ACTION_UP, MotionEvent.ACTION_CANCEL -> setImageBitmap(after ?: before)
-                }
-                true
-            }
+            zoomable { held -> setImageBitmap(if (held) before else after ?: before) }
         }
         cropView = CropView(this) { crop ->
             change(edit.copy(geometry = edit.geometry.copy(crop = crop)))
@@ -115,6 +110,7 @@ class EditorActivity : Activity() {
             chip("Open") { pick() },
             chip("Save") { chooseSize(share = false) },
             chip("Share") { chooseSize(share = true) },
+            chip("Multi-stock") { chooseStocks() },
         )
         val tabs = row(*Tab.entries.map { t ->
             chip(t.name.lowercase().replaceFirstChar(Char::uppercase)) { showTab(t) }.also { tabChips[t] = it }
@@ -141,6 +137,11 @@ class EditorActivity : Activity() {
         when (next) {
             Tab.FILM -> filmPanel()
             Tab.ADJUST -> adjustPanel()
+            Tab.CURVE -> {
+                panel.addView(CurveView(this, edit.curve) { change(edit.copy(curve = it)) },
+                    LinearLayout.LayoutParams(MATCH_PARENT, dp(180)))
+                panel.addView(row(chip("Reset curve") { change(edit.copy(curve = Curve.IDENTITY)); showTab(Tab.CURVE) }))
+            }
             Tab.CROP -> cropPanel()
         }
         showCropSource()
@@ -322,7 +323,7 @@ class EditorActivity : Activity() {
                     developed = frame
                     developedKey = key
                 }
-                result = Film.finish(frame, job.finishing)
+                result = Curve.apply(Film.finish(frame, job.finishing), job.curve)
             } catch (e: OutOfMemoryError) {
                 error = "Not enough memory for this picture"
             } catch (e: Exception) {
@@ -353,7 +354,7 @@ class EditorActivity : Activity() {
             .show()
     }
 
-    private fun export(side: Int, share: Boolean) {
+    private fun export(side: Int, share: Boolean, stocks: List<Stock> = listOf(edit.stock)) {
         val uri = sourceUri ?: return
         val job = edit
         val waiting = AlertDialog.Builder(this).setMessage("Developing…").setCancelable(false).show()
@@ -365,8 +366,13 @@ class EditorActivity : Activity() {
                 val crop = job.geometry.crop
                 val decodeSide = min(8192, ceil(side / max(0.1f, max(crop.width, crop.height))).toInt())
                 val input = Photos.apply(Photos.decode(this, uri, decodeSide), job.geometry, side)
-                val result = Film.finish(Film.develop(input, job.stock, job.film), job.finishing)
-                saved = Photos.save(this, result, Photos.newName(job.stock.id))
+                // One picture per chosen stock, each with that stock's own white balance default.
+                for (stock in stocks) {
+                    val finishing = if (stocks.size == 1) job.finishing
+                        else job.finishing.copy(autoWhiteBalance = stock.autoWhiteBalance)
+                    val result = Curve.apply(Film.finish(Film.develop(input, stock, job.film), finishing), job.curve)
+                    saved = Photos.save(this, result, Photos.newName(stock.id))
+                }
             } catch (e: OutOfMemoryError) {
                 error = "Not enough memory. Try a smaller size."
             } catch (e: Exception) {
@@ -380,6 +386,19 @@ class EditorActivity : Activity() {
                 }
             }
         }
+    }
+
+    private fun chooseStocks() {
+        if (source == null) return
+        val picked = BooleanArray(Film.stocks.size)
+        AlertDialog.Builder(this)
+            .setTitle("Develop into several stocks")
+            .setMultiChoiceItems(Film.stocks.map { it.name }.toTypedArray(), picked) { _, i, on -> picked[i] = on }
+            .setNegativeButton("Cancel", null)
+            .setPositiveButton("Save all") { _, _ ->
+                val stocks = Film.stocks.filterIndexed { i, _ -> picked[i] }
+                if (stocks.isNotEmpty()) export(2048, false, stocks)
+            }.show()
     }
 
     private fun send(uri: Uri) {

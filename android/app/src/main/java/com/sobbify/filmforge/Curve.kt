@@ -1,0 +1,78 @@
+package com.sobbify.filmforge
+
+import android.annotation.SuppressLint
+import android.content.Context
+import android.graphics.Bitmap
+import android.graphics.Canvas
+import android.graphics.Color
+import android.graphics.Paint
+import android.view.MotionEvent
+import android.view.View
+import kotlin.math.roundToInt
+
+/** A tone curve through five evenly spaced points, each 0..1. */
+object Curve {
+    val IDENTITY = listOf(0f, 0.25f, 0.5f, 0.75f, 1f)
+
+    fun at(p: List<Float>, x: Float): Float {
+        val i = (x * 4).toInt().coerceIn(0, 3)
+        val t = x * 4 - i
+        val a = p[maxOf(i - 1, 0)]
+        val b = p[i]
+        val c = p[i + 1]
+        val d = p[minOf(i + 2, 4)]
+        val v = b + 0.5f * t * (c - a + t * (2 * a - 5 * b + 4 * c - d + t * (3 * (b - c) + d - a)))
+        return v.coerceIn(0f, 1f)
+    }
+
+    fun apply(source: Bitmap, p: List<Float>): Bitmap {
+        if (p == IDENTITY) return source
+        val lut = IntArray(256) { (at(p, it / 255f) * 255).roundToInt() }
+        val out = source.copy(Bitmap.Config.ARGB_8888, true)
+        val row = IntArray(out.width)
+        for (y in 0 until out.height) {
+            out.getPixels(row, 0, out.width, 0, y, out.width, 1)
+            for (i in row.indices) {
+                val c = row[i]
+                row[i] = Color.argb(Color.alpha(c), lut[Color.red(c)], lut[Color.green(c)], lut[Color.blue(c)])
+            }
+            out.setPixels(row, 0, out.width, 0, y, out.width, 1)
+        }
+        return out
+    }
+}
+
+@SuppressLint("ViewConstructor", "ClickableViewAccessibility")
+class CurveView(context: Context, start: List<Float>, private val changed: (List<Float>) -> Unit) : View(context) {
+    private val points = start.toMutableList()
+    private val paint = Paint(Paint.ANTI_ALIAS_FLAG).apply { strokeWidth = 5f }
+    private var held = 0
+    private val pad = 30f
+
+    override fun onDraw(canvas: Canvas) {
+        val w = width - 2 * pad
+        val h = height - 2 * pad
+        paint.color = Color.DKGRAY
+        for (i in 0..4) {
+            canvas.drawLine(pad + w * i / 4, pad, pad + w * i / 4, pad + h, paint)
+            canvas.drawLine(pad, pad + h * i / 4, pad + w, pad + h * i / 4, paint)
+        }
+        paint.color = Ui.ACCENT
+        for (i in 0 until 64) {
+            canvas.drawLine(pad + w * i / 64, pad + h * (1 - Curve.at(points, i / 64f)),
+                pad + w * (i + 1) / 64, pad + h * (1 - Curve.at(points, (i + 1) / 64f)), paint)
+        }
+        points.forEachIndexed { i, v -> canvas.drawCircle(pad + w * i / 4, pad + h * (1 - v), 18f, paint) }
+    }
+
+    override fun onTouchEvent(e: MotionEvent): Boolean {
+        parent.requestDisallowInterceptTouchEvent(true)
+        if (e.actionMasked == MotionEvent.ACTION_DOWN) {
+            held = ((e.x - pad) / (width - 2 * pad) * 4).roundToInt().coerceIn(0, 4)
+        }
+        points[held] = (1 - (e.y - pad) / (height - 2 * pad)).coerceIn(0f, 1f)
+        invalidate()
+        if (e.actionMasked == MotionEvent.ACTION_UP) changed(points.toList())
+        return true
+    }
+}

@@ -128,8 +128,9 @@ class CameraActivity : Activity() {
             it.text = if (timerSeconds == 0) "Timer off" else "Timer ${timerSeconds}s"
         }
         val grid = chip("Grid") {
-            overlay.grid = !overlay.grid
-            it.setSelectedLook(overlay.grid)
+            overlay.grid = (overlay.grid + 1) % ViewfinderOverlay.GRIDS.size
+            it.text = ViewfinderOverlay.GRIDS[overlay.grid]
+            it.setSelectedLook(overlay.grid != 0)
         }
         val size = chip("${exportSize}px") {
             exportSize = when (exportSize) { 2048 -> 3072; 3072 -> 4096; else -> 2048 }
@@ -142,13 +143,21 @@ class CameraActivity : Activity() {
         }
         stockName = label("", 11f, Ui.MUTED).apply { gravity = Gravity.CENTER }
         exposureHolder = FrameLayout(this)
-        zoomReading = label("1.0x", 12f, Ui.MUTED).apply { gravity = Gravity.CENTER }
+        zoomReading = label("1.0x", 12f, Ui.MUTED).apply {
+            gravity = Gravity.CENTER
+            setPadding(0, dp(8), 0, dp(8))
+            setOnClickListener {
+                zoom = (if (zoom < 2f) 2f else if (zoom < 4f) 4f else 1f).coerceAtMost(camera.maxZoom)
+                camera.setZoom(zoom)
+                text = String.format("%.1fx", zoom)
+            }
+        }
 
         thumbnail = ImageView(this).apply {
             scaleType = ImageView.ScaleType.CENTER_CROP
             setBackgroundColor(Color.rgb(38, 36, 33))
-            contentDescription = "Edit the last shot"
-            setOnClickListener { openEditor(Lab.latest?.original) }
+            contentDescription = "Gallery"
+            setOnClickListener { startActivity(android.content.Intent(context, GalleryActivity::class.java)) }
         }
         shutter = View(this).apply {
             background = android.graphics.drawable.GradientDrawable().apply {
@@ -425,7 +434,11 @@ private class ThreeByFour(context: android.content.Context) : FrameLayout(contex
 
 /** Grid lines, the focus ring and the shutter blink. */
 class ViewfinderOverlay(context: android.content.Context) : View(context) {
-    var grid = false
+    companion object {
+        val GRIDS = listOf("Grid", "Thirds", "Golden", "Quarters", "Diagonal")
+    }
+
+    var grid = 0
         set(value) {
             field = value
             invalidate()
@@ -451,12 +464,24 @@ class ViewfinderOverlay(context: android.content.Context) : View(context) {
     }
 
     override fun onDraw(canvas: Canvas) {
-        if (grid) {
+        if (grid != 0) {
             line.color = Color.argb(110, 255, 255, 255)
             line.strokeWidth = context.dp(1).toFloat()
-            for (i in 1..2) {
-                canvas.drawLine(width * i / 3f, 0f, width * i / 3f, height.toFloat(), line)
-                canvas.drawLine(0f, height * i / 3f, width.toFloat(), height * i / 3f, line)
+            val w = width.toFloat()
+            val h = height.toFloat()
+            val at = when (grid) {
+                2 -> listOf(0.382f, 0.618f)
+                3 -> listOf(0.25f, 0.5f, 0.75f)
+                else -> listOf(1f / 3, 2f / 3)
+            }
+            if (grid == 4) {
+                canvas.drawLine(0f, 0f, w, h, line)
+                canvas.drawLine(w, 0f, 0f, h, line)
+            } else {
+                for (p in at) {
+                    canvas.drawLine(w * p, 0f, w * p, h, line)
+                    canvas.drawLine(0f, h * p, w, h * p, line)
+                }
             }
         }
         focus?.let { (x, y) ->
