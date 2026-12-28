@@ -56,13 +56,12 @@ class CameraActivity : Activity() {
     private lateinit var overlay: ViewfinderOverlay
     private lateinit var countdown: TextView
     private lateinit var notice: LinearLayout
-    private lateinit var stockName: TextView
     private lateinit var exposureHolder: FrameLayout
     private lateinit var flashButton: TextView
     private lateinit var zoomReading: TextView
     private lateinit var thumbnail: ImageView
     private lateinit var shutter: View
-    private val stockChips = ArrayList<TextView>()
+    private lateinit var dial: StockDial
 
     private var texture: SurfaceTexture? = null
     private var resumed = false
@@ -140,10 +139,7 @@ class CameraActivity : Activity() {
             it.text = "${exportSize}px"
         }
 
-        val chips = Film.stocks.map { s ->
-            chip(s.name) { selectStock(s.index) }.also { stockChips.add(it) }
-        }
-        stockName = label("", 11f, Ui.MUTED).apply { gravity = Gravity.CENTER }
+        dial = StockDial(this, null, stockIndex) { selectStock(it.index) }
         exposureHolder = FrameLayout(this)
         zoomReading = label("1.0x", 12f, Ui.MUTED).apply {
             gravity = Gravity.CENTER
@@ -189,7 +185,7 @@ class CameraActivity : Activity() {
             addView(frame, LinearLayout.LayoutParams(MATCH_PARENT, 0, 1f))
             addView(zoomReading)
             addView(exposureHolder)
-            addView(strip(row(*chips.toTypedArray())))
+            addView(dial)
             addView(controls)
         }
         setContentInsideBars(screen)
@@ -225,6 +221,12 @@ class CameraActivity : Activity() {
                 MotionEvent.ACTION_UP, MotionEvent.ACTION_CANCEL -> {
                     main.removeCallbacks(showOriginal)
                     applyLook()
+                    // A sideways swipe on the viewfinder turns the dial.
+                    val dx = event.x - downX
+                    if (event.actionMasked == MotionEvent.ACTION_UP && !pinched &&
+                        abs(dx) > dp(60) && abs(dx) > 2 * abs(event.y - downY)) {
+                        dial.select(stockIndex + if (dx < 0) 1 else -1)
+                    }
                     val tap = event.actionMasked == MotionEvent.ACTION_UP && !pinched &&
                         event.eventTime - event.downTime < 350 &&
                         abs(event.x - downX) < dp(12) && abs(event.y - downY) < dp(12)
@@ -241,8 +243,6 @@ class CameraActivity : Activity() {
     private fun selectStock(index: Int) {
         stockIndex = index
         prefs.edit().putString("stock", stock.id).apply()
-        stockChips.forEachIndexed { i, chip -> chip.setSelectedLook(i == index) }
-        stockName.text = stock.descriptor
         applyLook()
     }
 

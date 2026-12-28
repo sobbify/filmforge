@@ -16,10 +16,10 @@ import android.widget.TextView
 import kotlin.math.roundToInt
 
 object Ui {
-    val BACKGROUND = Color.rgb(19, 18, 17)
-    val TEXT = Color.rgb(241, 235, 222)
-    val MUTED = Color.rgb(150, 144, 132)
-    val ACCENT = Color.rgb(255, 122, 69)
+    val BACKGROUND = Color.rgb(0, 0, 0)
+    val TEXT = Color.rgb(255, 255, 255)
+    val MUTED = Color.rgb(140, 140, 140)
+    val ACCENT = Color.rgb(215, 25, 33)
 
     fun Context.dp(value: Int) = (value * resources.displayMetrics.density).roundToInt()
 
@@ -43,6 +43,7 @@ object Ui {
     fun Context.icon(res: Int, description: String, onClick: (TextView) -> Unit) = chip("", onClick).apply {
         setIcon(res)
         contentDescription = description
+        tooltipText = description // long press names the button
     }
 
     fun TextView.setIcon(res: Int) {
@@ -54,9 +55,9 @@ object Ui {
         val context = context
         background = GradientDrawable().apply {
             cornerRadius = context.dp(22).toFloat()
-            setColor(if (selected) ACCENT else Color.rgb(38, 36, 33))
+            setColor(if (selected) ACCENT else Color.rgb(27, 27, 27))
         }
-        setTextColor(if (selected) BACKGROUND else TEXT)
+        setTextColor(TEXT)
         compoundDrawableTintList = android.content.res.ColorStateList.valueOf(currentTextColor)
         isSelected = selected
     }

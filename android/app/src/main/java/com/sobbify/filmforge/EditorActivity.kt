@@ -173,16 +173,11 @@ class EditorActivity : Activity() {
     }
 
     private fun filmPanel() {
-        val chips = Film.stocks.map { s ->
-            chip(s.name) {
+        panel.addView(StockDial(this, before, edit.stock.index) { s ->
+            if (s.index != edit.stock.index) {
                 change(edit.copy(stock = s, finishing = edit.finishing.copy(autoWhiteBalance = s.autoWhiteBalance)))
-                showTab(Tab.FILM)
-            }.apply { setSelectedLook(s.index == edit.stock.index) }
-        }
-        val strip = strip(row(*chips.toTypedArray()))
-        panel.addView(strip)
-        strip.post { strip.scrollTo(max(0, chips[edit.stock.index].left - dp(120)), 0) }
-
+            }
+        })
         val auto = chip("Auto exposure") {
             change(edit.copy(film = edit.film.copy(autoExposure = !edit.film.autoExposure)))
             it.setSelectedLook(edit.film.autoExposure)
@@ -308,7 +303,7 @@ class EditorActivity : Activity() {
                     after = null
                     before = bitmap
                     picture.setImageBitmap(bitmap)
-                    showCropSource()
+                    showTab(tab) // the dial previews the new photo
                     change(edit)
                 }
             } catch (e: Throwable) {

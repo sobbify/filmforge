@@ -1,7 +1,7 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
     <style name="Theme.FilmForge" parent="android:Theme.Material.NoActionBar">
-        <item name="android:colorAccent">#FF7A45</item>
+        <item name="android:colorAccent">#D71921</item>
         <item name="android:windowBackground">#FF131211</item>
         <item name="android:statusBarColor">#FF131211</item>
         <item name="android:navigationBarColor">#FF131211</item>
