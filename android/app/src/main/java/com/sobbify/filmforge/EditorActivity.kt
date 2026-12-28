@@ -2,9 +2,9 @@ package com.sobbify.filmforge
 
 import android.annotation.SuppressLint
 import android.app.Activity
-import android.app.AlertDialog
 import android.content.Intent
 import android.graphics.Bitmap
+import android.graphics.Color
 import android.net.Uri
 import android.os.Bundle
 import android.os.Handler
@@ -15,20 +15,23 @@ import android.view.View
 import android.view.ViewGroup.LayoutParams.MATCH_PARENT
 import android.view.ViewGroup.LayoutParams.WRAP_CONTENT
 import android.widget.FrameLayout
+import android.widget.HorizontalScrollView
 import android.widget.ImageView
 import android.widget.LinearLayout
 import android.widget.ProgressBar
-import android.widget.ScrollView
 import android.widget.TextView
 import android.widget.Toast
-import com.sobbify.filmforge.Ui.chip
+import com.sobbify.filmforge.Ui.choose
 import com.sobbify.filmforge.Ui.dp
 import com.sobbify.filmforge.Ui.icon
-import com.sobbify.filmforge.Ui.row
+import com.sobbify.filmforge.Ui.label
+import com.sobbify.filmforge.Ui.pill
+import com.sobbify.filmforge.Ui.ripple
+import com.sobbify.filmforge.Ui.rounded
 import com.sobbify.filmforge.Ui.setContentInsideBars
-import com.sobbify.filmforge.Ui.setSelectedLook
+import com.sobbify.filmforge.Ui.sheet
+import com.sobbify.filmforge.Ui.sheetRow
 import com.sobbify.filmforge.Ui.slider
-import com.sobbify.filmforge.Ui.strip
 import java.util.concurrent.Executors
 import kotlin.math.ceil
 import kotlin.math.max
@@ -53,7 +56,8 @@ class EditorActivity : Activity() {
     private lateinit var cropView: CropView
     private lateinit var spinner: ProgressBar
     private lateinit var panel: LinearLayout
-    private val tabChips = HashMap<Tab, TextView>()
+    private val tabChips = HashMap<Tab, ImageView>()
+    private var toolScroll = 0
 
     private var sourceUri: Uri? = null
     private var source: Bitmap? = null
@@ -127,42 +131,67 @@ class EditorActivity : Activity() {
         cropView = CropView(this) { crop ->
             change(edit.copy(geometry = edit.geometry.copy(crop = crop)))
         }
-        spinner = ProgressBar(this).apply { visibility = View.GONE }
+        spinner = ProgressBar(this).apply {
+            visibility = View.GONE
+            indeterminateTintList = android.content.res.ColorStateList.valueOf(Ui.TEXT)
+        }
         val stage = FrameLayout(this).apply {
             addView(picture, FrameLayout.LayoutParams(MATCH_PARENT, MATCH_PARENT))
             addView(cropView, FrameLayout.LayoutParams(MATCH_PARENT, MATCH_PARENT))
-            addView(spinner, FrameLayout.LayoutParams(dp(40), dp(40), Gravity.TOP or Gravity.END))
+            addView(spinner, FrameLayout.LayoutParams(dp(32), dp(32), Gravity.TOP or Gravity.END).apply {
+                setMargins(0, dp(12), dp(12), 0)
+            })
         }
-        val top = LinearLayout(this).apply {
-            gravity = Gravity.CENTER_VERTICAL
-            setPadding(dp(12), dp(8), dp(12), dp(8))
-            fun gapView() = addView(View(context), LinearLayout.LayoutParams(0, 1, 1f))
-            addView(chip("Cancel") { finish() })
-            gapView()
-            addView(icon(R.drawable.ic_undo, "Undo") { step(-1) })
-            addView(icon(R.drawable.ic_redo, "Redo") { step(1) })
-            gapView()
-            addView(chip("Save") { saveMenu() })
+        val undo = icon(R.drawable.ic_undo, "Undo") { step(-1) }
+        val redo = icon(R.drawable.ic_redo, "Redo") { step(1) }
+        val save = pill("Save", Ui.PAPER, Ui.INK) { saveMenu() }
+        val top = FrameLayout(this).apply {
+            setPadding(dp(12), 0, dp(16), 0)
+            addView(pill("Cancel", Color.TRANSPARENT) { finish() }.apply { setPadding(dp(8), 0, dp(8), 0) },
+                FrameLayout.LayoutParams(WRAP_CONTENT, dp(44), Gravity.START or Gravity.CENTER_VERTICAL))
+            addView(LinearLayout(context).apply {
+                addView(undo, LinearLayout.LayoutParams(dp(56), dp(48)))
+                addView(redo, LinearLayout.LayoutParams(dp(56), dp(48)))
+            }, FrameLayout.LayoutParams(WRAP_CONTENT, WRAP_CONTENT, Gravity.CENTER))
+            addView(save, FrameLayout.LayoutParams(dp(96), dp(44), Gravity.END or Gravity.CENTER_VERTICAL))
         }
-        val tabs = row(*Tab.entries.map { t ->
-            icon(t.icon, t.name.lowercase()) { showTab(t) }.also { tabChips[t] = it }
-        }.toTypedArray()).apply { gravity = Gravity.CENTER }
-        panel = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
+        // The tabs sit in a floating dock; the open one is ringed in grey.
+        val dock = LinearLayout(this).apply {
+            background = rounded(Ui.SURFACE, 40)
+            setPadding(dp(8), dp(6), dp(8), dp(6))
+            for (t in Tab.entries) {
+                val button = icon(t.icon, t.name.lowercase().replaceFirstChar { it.uppercase() }) { showTab(t) }
+                tabChips[t] = button
+                addView(FrameLayout(context).apply {
+                    addView(button, FrameLayout.LayoutParams(dp(56), dp(56), Gravity.CENTER))
+                }, LinearLayout.LayoutParams(0, dp(56), 1f))
+            }
+        }
+        panel = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            gravity = Gravity.BOTTOM
+        }
 
         val screen = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
-            addView(top)
+            addView(top, LinearLayout.LayoutParams(MATCH_PARENT, dp(68)))
             addView(stage, LinearLayout.LayoutParams(MATCH_PARENT, 0, 1f))
-            addView(ScrollView(context).apply { addView(panel) }, LinearLayout.LayoutParams(MATCH_PARENT, dp(210)))
-            addView(tabs)
+            addView(panel, LinearLayout.LayoutParams(MATCH_PARENT, dp(188)))
+            addView(dock, LinearLayout.LayoutParams(MATCH_PARENT, WRAP_CONTENT).apply {
+                setMargins(dp(14), dp(8), dp(14), dp(12))
+            })
         }
         setContentInsideBars(screen)
         showTab(Tab.FILM)
     }
 
     private fun showTab(next: Tab) {
+        if (next != tab) toolScroll = 0
         tab = next
-        tabChips.forEach { (t, chip) -> chip.setSelectedLook(t == next) }
+        tabChips.forEach { (t, button) ->
+            button.isSelected = t == next
+            button.background = ripple(if (t == next) Ui.circle(Ui.RAISED) else null)
+        }
         picture.visibility = if (next == Tab.CROP) View.INVISIBLE else View.VISIBLE
         cropView.visibility = if (next == Tab.CROP) View.VISIBLE else View.GONE
         panel.removeAllViews()
@@ -172,8 +201,9 @@ class EditorActivity : Activity() {
             Tab.ADJUST -> adjustPanel()
             Tab.CURVE -> {
                 panel.addView(CurveView(this, edit.curve) { change(edit.copy(curve = it)) },
-                    LinearLayout.LayoutParams(MATCH_PARENT, dp(180)))
-                panel.addView(row(chip("Reset curve") { change(edit.copy(curve = Curve.IDENTITY)); showTab(Tab.CURVE) }))
+                    LinearLayout.LayoutParams(MATCH_PARENT, 0, 1f))
+                panel.addView(pill("Reset curve") { change(edit.copy(curve = Curve.IDENTITY)); showTab(Tab.CURVE) },
+                    LinearLayout.LayoutParams(WRAP_CONTENT, dp(40)).apply { gravity = Gravity.CENTER_HORIZONTAL })
             }
             Tab.CROP -> cropPanel()
         }
@@ -184,69 +214,93 @@ class EditorActivity : Activity() {
     private fun signed(v: Float) = String.format("%+.1f", v)
     private fun whole(v: Float) = String.format("%+d", v.toInt())
 
-    /** A row of named tools; the chosen one shows its single control underneath. */
-    private fun tools(entries: List<Pair<String, () -> View?>>) {
-        if (entries.none { it.first == tool }) tool = entries.first().first
-        val chips = entries.map { (name, control) ->
-            chip(name) {
-                tool = name
-                showTab(tab)
-            }.apply { setSelectedLook(name == tool) }
+    /** One button in the tool row: a slider to show, a switch, or an action. */
+    private class Tool(
+        val name: String, val icon: Int, val on: Boolean = false,
+        val control: (() -> View)? = null, val tap: (() -> Unit)? = null,
+    )
+
+    private fun strip(buttons: List<View>) = HorizontalScrollView(this).apply {
+        isHorizontalScrollBarEnabled = false
+        isFillViewport = true
+        addView(LinearLayout(context).apply {
+            gravity = Gravity.CENTER
+            setPadding(dp(8), 0, dp(8), 0)
+            buttons.forEach { addView(it) }
+        })
+        val keep = toolScroll
+        post { scrollTo(keep, 0) }
+        setOnScrollChangeListener { _, x, _, _, _ -> toolScroll = x }
+    }
+
+    /** A row of named tools; the chosen slider shows above it. */
+    private fun tools(entries: List<Tool>) {
+        if (entries.none { it.name == tool && it.control != null }) tool = entries.first { it.control != null }.name
+        entries.first { it.name == tool }.control?.let { panel.addView(it()) }
+        val buttons = entries.map { entry ->
+            Ui.Tile(this, entry.icon, entry.name).apply {
+                set(on = entry.on || entry.name == tool && entry.control != null)
+                setOnClickListener {
+                    if (entry.tap != null) entry.tap.invoke() else {
+                        tool = entry.name
+                        showTab(tab)
+                    }
+                }
+            }
         }
-        panel.addView(strip(row(*chips.toTypedArray())))
-        entries.first { it.first == tool }.second()?.let { panel.addView(it) }
+        panel.addView(strip(buttons), LinearLayout.LayoutParams(MATCH_PARENT, WRAP_CONTENT).apply { topMargin = dp(8) })
     }
 
-    private fun knob(name: String, min: Float, max: Float, value: Float, step: Float, format: (Float) -> String,
-                     next: Edit.(Float) -> Edit): Pair<String, () -> View?> =
-        name to { slider(name, min, max, value, step, format) { change(edit.next(it)) } }
+    private fun knob(name: String, icon: Int, min: Float, max: Float, value: Float, step: Float,
+                     format: (Float) -> String, next: Edit.(Float) -> Edit) =
+        Tool(name, icon, control = { slider(name, min, max, value, step, format) { change(edit.next(it)) } })
 
-    private fun toggle(name: String, on: Boolean, next: Edit): Pair<String, () -> View?> = name to {
-        chip(if (on) "$name: on" else "$name: off") { change(next); showTab(tab) }.apply { setSelectedLook(on) }
-    }
+    private fun toggle(name: String, icon: Int, on: Boolean, next: Edit) =
+        Tool(name, icon, on = on, tap = { change(next); showTab(tab) })
 
     private fun prepPanel() {
         val p = edit.prep
         tools(listOf(
-            knob("Warmth", -1f, 1f, p.warmth, 0.05f, ::signed) { copy(prep = prep.copy(warmth = it)) },
-            knob("Shadows", -1f, 1f, p.shadows, 0.05f, ::signed) { copy(prep = prep.copy(shadows = it)) },
-            knob("Highlights", -1f, 1f, p.highlights, 0.05f, ::signed) { copy(prep = prep.copy(highlights = it)) },
-            toggle("Auto WB", p.autoWb, edit.copy(prep = p.copy(autoWb = !p.autoWb))),
+            knob("Warmth", R.drawable.ic_warmth, -1f, 1f, p.warmth, 0.05f, ::signed) { copy(prep = prep.copy(warmth = it)) },
+            knob("Shadows", R.drawable.ic_shadows, -1f, 1f, p.shadows, 0.05f, ::signed) { copy(prep = prep.copy(shadows = it)) },
+            knob("Highlights", R.drawable.ic_highlights, -1f, 1f, p.highlights, 0.05f, ::signed) { copy(prep = prep.copy(highlights = it)) },
+            toggle("Auto WB", R.drawable.ic_auto, p.autoWb, edit.copy(prep = p.copy(autoWb = !p.autoWb))),
         ))
+    }
+
+    private fun chooseFilm() {
+        val sample = before ?: return
+        showPresets(sample, edit.stock.index, { pick() }) { s ->
+            change(edit.copy(stock = s, finishing = edit.finishing.copy(autoWhiteBalance = s.autoWhiteBalance)))
+            showTab(Tab.FILM)
+        }
     }
 
     private fun filmPanel() {
         val f = edit.film
-        panel.addView(chip(edit.stock.name) {
-            before?.let { sample ->
-                showPresets(sample, edit.stock.index) { s ->
-                    change(edit.copy(stock = s, finishing = edit.finishing.copy(autoWhiteBalance = s.autoWhiteBalance)))
-                    showTab(Tab.FILM)
-                }
-            }
-        })
         tools(listOf(
-            knob("Exposure", -4f, 2f, f.exposure, 0.1f, ::signed) { copy(film = film.copy(exposure = it)) },
-            toggle("Auto exposure", f.autoExposure, edit.copy(film = f.copy(autoExposure = !f.autoExposure))),
-            knob("Develop", -1f, 1f, f.development, 0.1f, ::signed) { copy(film = film.copy(development = it)) },
-            knob("Film WB", -1f, 1f, f.temperature, 0.05f, ::signed) { copy(film = film.copy(temperature = it)) },
-            knob("Grain", 0f, 3f, f.grain, 0.05f, ::percent) { copy(film = film.copy(grain = it)) },
-            knob("Clumping", 0f, 2f, f.clump, 0.05f, ::percent) { copy(film = film.copy(clump = it)) },
-            knob("Halation", 0f, 2f, f.halation, 0.05f, ::percent) { copy(film = film.copy(halation = it)) },
-            knob("Lens", 0f, 1f, f.lens, 0.05f, ::percent) { copy(film = film.copy(lens = it)) },
+            Tool(edit.stock.name, R.drawable.ic_film, tap = { chooseFilm() }),
+            knob("Exposure", R.drawable.ic_exposure, -4f, 2f, f.exposure, 0.1f, ::signed) { copy(film = film.copy(exposure = it)) },
+            toggle("Auto exposure", R.drawable.ic_auto, f.autoExposure, edit.copy(film = f.copy(autoExposure = !f.autoExposure))),
+            knob("Develop", R.drawable.ic_develop, -1f, 1f, f.development, 0.1f, ::signed) { copy(film = film.copy(development = it)) },
+            knob("Film WB", R.drawable.ic_warmth, -1f, 1f, f.temperature, 0.05f, ::signed) { copy(film = film.copy(temperature = it)) },
+            knob("Grain", R.drawable.ic_grain, 0f, 3f, f.grain, 0.05f, ::percent) { copy(film = film.copy(grain = it)) },
+            knob("Clumping", R.drawable.ic_clump, 0f, 2f, f.clump, 0.05f, ::percent) { copy(film = film.copy(clump = it)) },
+            knob("Halation", R.drawable.ic_halation, 0f, 2f, f.halation, 0.05f, ::percent) { copy(film = film.copy(halation = it)) },
+            knob("Lens", R.drawable.ic_lens, 0f, 1f, f.lens, 0.05f, ::percent) { copy(film = film.copy(lens = it)) },
         ))
     }
 
     private fun adjustPanel() {
         val a = edit.finishing
         tools(listOf(
-            knob("Exposure", -2f, 2f, a.exposure, 0.1f, ::signed) { copy(finishing = finishing.copy(exposure = it)) },
-            knob("Contrast", -100f, 100f, a.contrast, 1f, ::whole) { copy(finishing = finishing.copy(contrast = it)) },
-            knob("Saturation", -100f, 100f, a.saturation, 1f, ::whole) { copy(finishing = finishing.copy(saturation = it)) },
-            knob("Warmth", -100f, 100f, a.temperature, 1f, ::whole) { copy(finishing = finishing.copy(temperature = it)) },
-            knob("Tint", -100f, 100f, a.tint, 1f, ::whole) { copy(finishing = finishing.copy(tint = it)) },
-            toggle("Auto WB", a.autoWhiteBalance, edit.copy(finishing = a.copy(autoWhiteBalance = !a.autoWhiteBalance))),
-            knob("WB strength", 0f, 1f, a.wbStrength, 0.05f, ::percent) { copy(finishing = finishing.copy(wbStrength = it)) },
+            knob("Exposure", R.drawable.ic_exposure, -2f, 2f, a.exposure, 0.1f, ::signed) { copy(finishing = finishing.copy(exposure = it)) },
+            knob("Contrast", R.drawable.ic_contrast, -100f, 100f, a.contrast, 1f, ::whole) { copy(finishing = finishing.copy(contrast = it)) },
+            knob("Saturation", R.drawable.ic_saturation, -100f, 100f, a.saturation, 1f, ::whole) { copy(finishing = finishing.copy(saturation = it)) },
+            knob("Warmth", R.drawable.ic_warmth, -100f, 100f, a.temperature, 1f, ::whole) { copy(finishing = finishing.copy(temperature = it)) },
+            knob("Tint", R.drawable.ic_tint, -100f, 100f, a.tint, 1f, ::whole) { copy(finishing = finishing.copy(tint = it)) },
+            toggle("Auto WB", R.drawable.ic_auto, a.autoWhiteBalance, edit.copy(finishing = a.copy(autoWhiteBalance = !a.autoWhiteBalance))),
+            knob("WB strength", R.drawable.ic_strength, 0f, 1f, a.wbStrength, 0.05f, ::percent) { copy(finishing = finishing.copy(wbStrength = it)) },
         ))
     }
 
@@ -255,27 +309,24 @@ class EditorActivity : Activity() {
             "Free" to null, "Original" to 0f, "1:1" to 1f, "4:5" to 4f / 5, "5:4" to 5f / 4,
             "3:4" to 3f / 4, "4:3" to 4f / 3, "9:16" to 9f / 16, "16:9" to 16f / 9,
         )
-        panel.addView(strip(row(
-            chip("Flip") { reshape(edit.geometry.copy(mirrored = !edit.geometry.mirrored, crop = Crop())) },
-            chip("90°") {
-                // Turning after a mirror runs the other way round.
-                val turn = if (edit.geometry.mirrored) 3 else 1
-                reshape(edit.geometry.copy(quarterTurns = (edit.geometry.quarterTurns + turn) % 4, crop = Crop()))
-            },
-            chip("Ratio") {
-                AlertDialog.Builder(this)
-                    .setItems(shapes.map { it.first }.toTypedArray()) { _, i -> setShape(shapes[i].second) }
-                    .show()
-            },
-            chip("Reset") {
-                reshape(Geometry())
-                showTab(Tab.CROP)
-            },
-        )))
         panel.addView(slider("Straighten", -45f, 45f, edit.geometry.straighten, 0.5f, ::signed) {
             change(edit.copy(geometry = edit.geometry.copy(straighten = it)))
             showCropSource()
         })
+        fun action(name: String, icon: Int, run: () -> Unit) = Ui.Tile(this, icon, name).apply { setOnClickListener { run() } }
+        panel.addView(strip(listOf(
+            action("Flip", R.drawable.ic_mirror) { reshape(edit.geometry.copy(mirrored = !edit.geometry.mirrored, crop = Crop())) },
+            action("90°", R.drawable.ic_turn) {
+                // Turning after a mirror runs the other way round.
+                val turn = if (edit.geometry.mirrored) 3 else 1
+                reshape(edit.geometry.copy(quarterTurns = (edit.geometry.quarterTurns + turn) % 4, crop = Crop()))
+            },
+            action("Ratio", R.drawable.ic_ratio) { choose("Ratio", shapes.map { it.first }) { setShape(shapes[it].second) } },
+            action("Reset", R.drawable.ic_reset) {
+                reshape(Geometry())
+                showTab(Tab.CROP)
+            },
+        )), LinearLayout.LayoutParams(MATCH_PARENT, WRAP_CONTENT).apply { topMargin = dp(8) })
     }
 
     private fun step(by: Int) {
@@ -291,15 +342,14 @@ class EditorActivity : Activity() {
     }
 
     private fun saveMenu() {
-        AlertDialog.Builder(this)
-            .setItems(arrayOf("Save", "Share", "Save in several stocks", "Open another photo")) { _, which ->
-                when (which) {
-                    0 -> chooseSize(share = false)
-                    1 -> chooseSize(share = true)
-                    2 -> chooseStocks()
-                    else -> pick()
-                }
-            }.show()
+        choose("Save", listOf("Save", "Share", "Save in several stocks", "Open another photo")) {
+            when (it) {
+                0 -> chooseSize(share = false)
+                1 -> chooseSize(share = true)
+                2 -> chooseStocks()
+                else -> pick()
+            }
+        }
     }
 
     private fun reshape(geometry: Geometry) {
@@ -424,17 +474,18 @@ class EditorActivity : Activity() {
     private fun chooseSize(share: Boolean) {
         if (source == null) return
         val sizes = intArrayOf(2048, 3072, 4096)
-        val names = arrayOf("Standard, 2048 px", "Large, 3072 px", "Maximum, 4096 px (slow)")
-        AlertDialog.Builder(this)
-            .setTitle("Long side")
-            .setItems(names) { _, which -> export(sizes[which], share) }
-            .show()
+        val names = listOf("Standard, 2048 px", "Large, 3072 px", "Maximum, 4096 px (slow)")
+        choose("Long side", names) { export(sizes[it], share) }
     }
 
     private fun export(side: Int, share: Boolean, stocks: List<Stock> = listOf(edit.stock)) {
         val uri = sourceUri ?: return
         val job = edit
-        val waiting = AlertDialog.Builder(this).setMessage("Developing…").setCancelable(false).show()
+        val waiting = sheet("Developing…", cancelable = false) {
+            addView(ProgressBar(context).apply {
+                indeterminateTintList = android.content.res.ColorStateList.valueOf(Ui.ACCENT)
+            }, LinearLayout.LayoutParams(MATCH_PARENT, dp(56)))
+        }
         worker.execute {
             var saved: Uri? = null
             var error: String? = null
@@ -468,14 +519,23 @@ class EditorActivity : Activity() {
     private fun chooseStocks() {
         if (source == null) return
         val picked = BooleanArray(Film.stocks.size)
-        AlertDialog.Builder(this)
-            .setTitle("Develop into several stocks")
-            .setMultiChoiceItems(Film.stocks.map { it.name }.toTypedArray(), picked) { _, i, on -> picked[i] = on }
-            .setNegativeButton("Cancel", null)
-            .setPositiveButton("Save all") { _, _ ->
+        sheet("Several stocks") { dialog ->
+            addView(pill("Save all", Ui.PAPER, Ui.INK) {
                 val stocks = Film.stocks.filterIndexed { i, _ -> picked[i] }
-                if (stocks.isNotEmpty()) export(2048, false, stocks)
-            }.show()
+                if (stocks.isNotEmpty()) {
+                    dialog.dismiss()
+                    export(2048, false, stocks)
+                }
+            }, LinearLayout.LayoutParams(MATCH_PARENT, dp(48)).apply { setMargins(dp(8), 0, dp(8), dp(8)) })
+            Film.stocks.forEachIndexed { i, stock ->
+                addView(context.sheetRow(stock.name) {
+                    picked[i] = !picked[i]
+                    it.isSelected = picked[i]
+                    it.setTextColor(if (picked[i]) Ui.ACCENT else Ui.TEXT)
+                    it.text = if (picked[i]) "${stock.name}  ●" else stock.name
+                }, LinearLayout.LayoutParams(MATCH_PARENT, WRAP_CONTENT))
+            }
+        }
     }
 
     private fun send(uri: Uri) {

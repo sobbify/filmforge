@@ -2,8 +2,8 @@
 <resources>
     <style name="Theme.FilmForge" parent="android:Theme.Material.NoActionBar">
         <item name="android:colorAccent">#D71921</item>
-        <item name="android:windowBackground">#FF131211</item>
-        <item name="android:statusBarColor">#FF131211</item>
-        <item name="android:navigationBarColor">#FF131211</item>
+        <item name="android:windowBackground">#FF000000</item>
+        <item name="android:statusBarColor">#FF000000</item>
+        <item name="android:navigationBarColor">#FF000000</item>
     </style>
 </resources>

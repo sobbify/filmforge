@@ -64,13 +64,21 @@ class CropView(context: Context, private val onCrop: (Crop) -> Unit) : View(cont
             canvas.drawLine(f.left + f.width() * i / 3, f.top, f.left + f.width() * i / 3, f.bottom, paint)
             canvas.drawLine(f.left, f.top + f.height() * i / 3, f.right, f.top + f.height() * i / 3, paint)
         }
-        paint.color = Ui.ACCENT
-        paint.strokeWidth = context.dp(2).toFloat()
+        paint.color = Color.WHITE
+        paint.strokeWidth = context.dp(1).toFloat()
         canvas.drawRect(f, paint)
-        paint.style = Paint.Style.FILL
+        // Thick white brackets on the corners and a short bar on each side.
+        paint.strokeWidth = context.dp(4).toFloat()
+        paint.strokeCap = Paint.Cap.ROUND
+        val arm = context.dp(20).toFloat()
         for (x in floatArrayOf(f.left, f.right)) for (y in floatArrayOf(f.top, f.bottom)) {
-            canvas.drawCircle(x, y, context.dp(8).toFloat(), paint)
+            canvas.drawLine(x, y, x + if (x == f.left) arm else -arm, y, paint)
+            canvas.drawLine(x, y, x, y + if (y == f.top) arm else -arm, paint)
         }
+        for (y in floatArrayOf(f.top, f.bottom)) canvas.drawLine(f.centerX() - arm / 2, y, f.centerX() + arm / 2, y, paint)
+        for (x in floatArrayOf(f.left, f.right)) canvas.drawLine(x, f.centerY() - arm / 2, x, f.centerY() + arm / 2, paint)
+        paint.strokeCap = Paint.Cap.BUTT
+        paint.style = Paint.Style.FILL
     }
 
     @SuppressLint("ClickableViewAccessibility")

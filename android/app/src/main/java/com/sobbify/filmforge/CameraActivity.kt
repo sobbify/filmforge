@@ -9,6 +9,7 @@ import android.graphics.Canvas
 import android.graphics.Color
 import android.graphics.Paint
 import android.graphics.SurfaceTexture
+import android.graphics.Typeface
 import android.media.MediaActionSound
 import android.net.Uri
 import android.os.Bundle
@@ -23,22 +24,23 @@ import android.view.ScaleGestureDetector
 import android.view.View
 import android.view.ViewGroup.LayoutParams.MATCH_PARENT
 import android.view.ViewGroup.LayoutParams.WRAP_CONTENT
-import android.widget.Button
 import android.widget.FrameLayout
+import android.widget.HorizontalScrollView
 import android.widget.ImageView
 import android.widget.LinearLayout
 import android.widget.TextView
 import android.widget.Toast
-import com.sobbify.filmforge.Ui.chip
+import com.sobbify.filmforge.Ui.circle
 import com.sobbify.filmforge.Ui.dp
 import com.sobbify.filmforge.Ui.icon
-import com.sobbify.filmforge.Ui.setIcon
 import com.sobbify.filmforge.Ui.label
-import com.sobbify.filmforge.Ui.row
+import com.sobbify.filmforge.Ui.pill
+import com.sobbify.filmforge.Ui.ripple
+import com.sobbify.filmforge.Ui.rise
+import com.sobbify.filmforge.Ui.rounded
+import com.sobbify.filmforge.Ui.springy
 import com.sobbify.filmforge.Ui.setContentInsideBars
-import com.sobbify.filmforge.Ui.setSelectedLook
 import com.sobbify.filmforge.Ui.slider
-import com.sobbify.filmforge.Ui.strip
 import java.util.concurrent.Executors
 import kotlin.math.abs
 import kotlin.math.roundToInt
@@ -54,16 +56,28 @@ class CameraActivity : Activity() {
     private lateinit var camera: CameraController
     private lateinit var preview: LutPreviewView
     private lateinit var overlay: ViewfinderOverlay
-    private lateinit var countdown: TextView
+    private lateinit var countdown: DotNumber
     private lateinit var notice: LinearLayout
     private lateinit var exposureHolder: FrameLayout
-    private lateinit var flashButton: TextView
-    private lateinit var zoomReading: TextView
+    private lateinit var quick: LinearLayout
+    private lateinit var zooms: LinearLayout
+    private lateinit var flashButton: ImageView
+    private lateinit var timerButton: LinearLayout
+    private lateinit var timerIcon: ImageView
+    private lateinit var timerReading: TextView
+    private lateinit var moreButton: ImageView
+    private lateinit var flashTile: Ui.Tile
+    private lateinit var timerTile: Ui.Tile
+    private lateinit var gridTile: Ui.Tile
+    private lateinit var sizeTile: Ui.Tile
+    private lateinit var zoomOne: TextView
+    private lateinit var zoomTwo: TextView
+    private lateinit var stockStrip: HorizontalScrollView
+    private val stockNames = ArrayList<TextView>()
     private lateinit var thumbnail: ImageView
     private lateinit var shutter: View
-    private lateinit var stockButton: TextView
     private lateinit var toastPill: TextView
-    private val hidePill = Runnable { toastPill.visibility = View.GONE }
+    private val hidePill = Runnable { toastPill.animate().alpha(0f).setDuration(160).start() }
 
     private var texture: SurfaceTexture? = null
     private var resumed = false
@@ -99,23 +113,25 @@ class CameraActivity : Activity() {
         selectStock(stockIndex)
     }
 
+    @SuppressLint("ClickableViewAccessibility")
     private fun buildScreen() {
         preview = LutPreviewView(this) { surface ->
             texture = surface
             openCamera()
         }
         overlay = ViewfinderOverlay(this)
-        countdown = label("", 96f).apply { gravity = Gravity.CENTER }
+        countdown = DotNumber(this)
         notice = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
             gravity = Gravity.CENTER
             setBackgroundColor(Ui.BACKGROUND)
             visibility = View.GONE
-            addView(label("Allow camera access to shoot film.", 15f).apply { gravity = Gravity.CENTER })
-            addView(Button(context).apply {
-                text = "Allow camera"
-                setOnClickListener { requestCamera() }
-            }, LinearLayout.LayoutParams(WRAP_CONTENT, WRAP_CONTENT))
+            addView(label("Allow camera access\nto shoot film.", 22f).apply {
+                gravity = Gravity.CENTER
+                typeface = Typeface.SERIF
+            })
+            addView(pill("Allow camera", Ui.PAPER, Ui.INK) { requestCamera() },
+                LinearLayout.LayoutParams(WRAP_CONTENT, dp(48)).apply { topMargin = dp(24) })
         }
         val frame = ThreeByFour(this).apply {
             addView(preview)
@@ -125,107 +141,223 @@ class CameraActivity : Activity() {
         }
         attachGestures(overlay)
 
-        toastPill = label("", 14f, Color.BLACK).apply {
-            background = android.graphics.drawable.GradientDrawable().apply { cornerRadius = dp(8).toFloat(); setColor(Color.rgb(242, 242, 242)) }
-            setPadding(dp(14), dp(8), dp(14), dp(8))
-            visibility = View.GONE
+        toastPill = label("", 13f, Color.BLACK).apply {
+            background = rounded(Ui.PAPER, 8)
+            setPadding(dp(14), dp(10), dp(14), dp(10))
+            alpha = 0f
         }
         frame.addView(toastPill, FrameLayout.LayoutParams(WRAP_CONTENT, WRAP_CONTENT, Gravity.TOP or Gravity.CENTER_HORIZONTAL).apply { topMargin = dp(20) })
-        flashButton = icon(R.drawable.ic_flash_off, "Flash off") { cycleFlash() }
-        val timer = icon(R.drawable.ic_timer, "Timer") {
-            timerSeconds = when (timerSeconds) { 0 -> 3; 3 -> 10; else -> 0 }
-            it.text = if (timerSeconds == 0) "" else " ${timerSeconds}s"
-            announce(if (timerSeconds == 0) "TIMER OFF" else "TIMER ${timerSeconds}s")
-        }
-        val grid = icon(R.drawable.ic_grid, "Grid") {
-            overlay.grid = (overlay.grid + 1) % ViewfinderOverlay.GRIDS.size
-            it.contentDescription = ViewfinderOverlay.GRIDS[overlay.grid]
-            it.setSelectedLook(overlay.grid != 0)
-            announce(if (overlay.grid == 0) "GRID OFF" else ViewfinderOverlay.GRIDS[overlay.grid].uppercase())
-        }
-        val size = chip("${exportSize}px") {
-            exportSize = when (exportSize) { 2048 -> 3072; 3072 -> 4096; else -> 2048 }
-            prefs.edit().putInt("size", exportSize).apply()
-            it.text = "${exportSize}px"
-        }
 
-        stockButton = chip(stock.name) {
-            showPresets(Lab.latest?.thumbnail ?: sampleScene(), stockIndex) { selectStock(it.index) }
+        fun zoomStep(text: String, value: Float) = label(text, 13f).apply {
+            gravity = Gravity.CENTER
+            contentDescription = "Zoom " + text
+            setOnClickListener { setZoomTo(value) }
+        }
+        zoomOne = zoomStep("1×", 1f)
+        zoomTwo = zoomStep("2", 2f)
+        zooms = LinearLayout(this).apply {
+            background = rounded(Color.argb(110, 0, 0, 0), 24)
+            setPadding(dp(2), dp(2), dp(2), dp(2))
+            addView(zoomOne, LinearLayout.LayoutParams(dp(48), dp(32)))
+            addView(zoomTwo, LinearLayout.LayoutParams(dp(36), dp(32)))
+        }
+        frame.addView(zooms, FrameLayout.LayoutParams(WRAP_CONTENT, WRAP_CONTENT, Gravity.BOTTOM or Gravity.CENTER_HORIZONTAL).apply { bottomMargin = dp(14) })
+        showZoom()
+
+        // The quick settings card, folded away until asked for.
+        flashTile = Ui.Tile(this, R.drawable.ic_flash_off, "Flash").apply { setOnClickListener { cycleFlash() } }
+        timerTile = Ui.Tile(this, R.drawable.ic_timer, "Timer").apply { setOnClickListener { cycleTimer() } }
+        gridTile = Ui.Tile(this, R.drawable.ic_grid, "Grid").apply { setOnClickListener { cycleGrid() } }
+        sizeTile = Ui.Tile(this, R.drawable.ic_ratio, "${exportSize}px").apply {
+            setOnClickListener {
+                exportSize = when (exportSize) { 2048 -> 3072; 3072 -> 4096; else -> 2048 }
+                prefs.edit().putInt("size", exportSize).apply()
+                sizeTile.set(name = "${exportSize}px")
+                announce("LONG SIDE ${exportSize}px")
+            }
         }
         exposureHolder = FrameLayout(this)
-        zoomReading = chip("1.0×") { setZoomTo(1f) }
-        thumbnail = ImageView(this).apply {
-            scaleType = ImageView.ScaleType.CENTER_CROP
-            setBackgroundColor(Color.rgb(38, 36, 33))
-            contentDescription = "Gallery"
-            setOnClickListener { startActivity(android.content.Intent(context, GalleryActivity::class.java)) }
-        }
-        shutter = View(this).apply {
-            background = android.graphics.drawable.GradientDrawable().apply {
-                shape = android.graphics.drawable.GradientDrawable.OVAL
-                setColor(Ui.TEXT)
+        val tiles = LinearLayout(this).apply {
+            showDividers = LinearLayout.SHOW_DIVIDER_MIDDLE
+            setDividerDrawable(android.graphics.drawable.GradientDrawable().apply { setColor(Ui.LINE); setSize(dp(1), dp(1)) })
+            for (tile in listOf(flashTile, timerTile, gridTile, sizeTile)) {
+                tile.minimumWidth = 0
+                addView(tile, LinearLayout.LayoutParams(0, dp(92), 1f))
             }
-            contentDescription = "Take photo"
-            setOnClickListener { shoot() }
         }
-        val controls = LinearLayout(this).apply {
-            orientation = LinearLayout.HORIZONTAL
-            gravity = Gravity.CENTER_VERTICAL
-            fun cell(view: View, side: Int) = addView(
-                FrameLayout(context).apply { addView(view, FrameLayout.LayoutParams(side, side, Gravity.CENTER)) },
-                LinearLayout.LayoutParams(0, dp(84), 1f),
-            )
-            cell(thumbnail, dp(52))
-            cell(icon(R.drawable.ic_open, "Import a photo") { openEditor(null) }, dp(52))
-            cell(shutter, dp(72))
-            cell(icon(R.drawable.ic_flip, "Switch camera") { flip() }, dp(52))
-        }
-
-        // Less-used settings stay folded away until asked for.
-        val sheet = LinearLayout(this).apply {
+        quick = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
             visibility = View.GONE
-            setPadding(dp(12), dp(12), dp(12), dp(12))
-            background = android.graphics.drawable.GradientDrawable().apply { cornerRadius = dp(24).toFloat(); setColor(Color.argb(230, 23, 23, 23)) }
-            addView(row(grid, size))
+            isClickable = true // taps here must not reach the viewfinder
+            background = rounded(Color.argb(225, 20, 20, 20), 28)
+            setPadding(0, 0, 0, dp(8))
+            addView(tiles)
             addView(exposureHolder)
         }
-        frame.addView(sheet, FrameLayout.LayoutParams(MATCH_PARENT, WRAP_CONTENT, Gravity.BOTTOM))
-        val more = icon(R.drawable.ic_more, "Quick settings") {
-            sheet.visibility = if (sheet.visibility == View.VISIBLE) View.GONE else View.VISIBLE
-            it.rotation = if (sheet.visibility == View.VISIBLE) 180f else 0f
+        frame.addView(quick, FrameLayout.LayoutParams(MATCH_PARENT, WRAP_CONTENT, Gravity.BOTTOM).apply {
+            setMargins(dp(6), 0, dp(6), dp(6))
+        })
+
+        flashButton = icon(R.drawable.ic_flash_off, "Flash off") { cycleFlash() }
+        timerIcon = ImageView(this).apply { setImageResource(R.drawable.ic_timer) }
+        timerReading = label("", 14f).apply {
+            setPadding(dp(6), 0, 0, 0)
+            visibility = View.GONE
         }
-        val zooms = row(zoomReading, chip("2") { setZoomTo(2f) }).apply { gravity = Gravity.CENTER }
+        timerButton = LinearLayout(this).apply {
+            gravity = Gravity.CENTER
+            minimumWidth = dp(48)
+            minimumHeight = dp(48)
+            setPadding(dp(12), 0, dp(12), 0)
+            background = ripple(null)
+            contentDescription = "Timer off"
+            setOnClickListener { cycleTimer() }
+            addView(timerIcon)
+            addView(timerReading)
+        }
+        moreButton = icon(R.drawable.ic_down, "Quick settings") { toggleQuick() }
         val top = LinearLayout(this).apply {
             gravity = Gravity.CENTER_VERTICAL
-            setPadding(dp(8), dp(8), dp(8), dp(8))
+            setPadding(dp(12), 0, dp(12), 0)
             addView(flashButton)
-            addView(timer)
+            addView(timerButton)
             addView(View(context), LinearLayout.LayoutParams(0, 1, 1f))
-            addView(more)
+            addView(moreButton)
         }
+
+        // Film stocks sit where a camera keeps its modes.
+        val names = LinearLayout(this).apply { gravity = Gravity.CENTER_VERTICAL }
+        Film.stocks.forEachIndexed { i, film ->
+            val name = label(film.name.uppercase(), 13f).apply {
+                letterSpacing = 0.1f
+                gravity = Gravity.CENTER
+                setPadding(dp(13), 0, dp(13), 0)
+                contentDescription = film.name
+                setOnClickListener { selectStock(i) }
+            }
+            stockNames.add(name)
+            names.addView(name, LinearLayout.LayoutParams(WRAP_CONTENT, dp(48)))
+        }
+        stockStrip = HorizontalScrollView(this).apply {
+            isHorizontalScrollBarEnabled = false
+            isHorizontalFadingEdgeEnabled = true
+            setFadingEdgeLength(dp(56))
+            clipToPadding = false
+            addView(names)
+            // Side padding of half the width lets the first and last names reach the middle.
+            addOnLayoutChangeListener { v, left, _, right, _, oldLeft, _, oldRight, _ ->
+                if (right - left != oldRight - oldLeft) v.post {
+                    names.setPadding((right - left) / 2, 0, (right - left) / 2, 0)
+                    names.post { centreStock(false) }
+                }
+            }
+        }
+
+        thumbnail = ImageView(this).apply {
+            scaleType = ImageView.ScaleType.CENTER_CROP
+            background = circle(Ui.RAISED)
+            clipToOutline = true
+            contentDescription = "Gallery"
+            setOnClickListener { startActivity(Intent(context, GalleryActivity::class.java)) }
+            springy()
+        }
+        val import = icon(R.drawable.ic_open, "Import a photo") { openEditor(null) }
+        val flip = icon(R.drawable.ic_flip, "Switch camera") {
+            it.animate().rotationBy(180f).setDuration(220).start()
+            flip()
+        }.apply { background = ripple(circle(Ui.RAISED)) }
+        shutter = View(this).apply {
+            background = circle(Ui.PAPER)
+            contentDescription = "Take photo"
+            setOnClickListener { shoot() }
+            springy()
+        }
+        val controls = LinearLayout(this).apply {
+            gravity = Gravity.CENTER_VERTICAL
+            setPadding(dp(16), 0, dp(16), 0)
+            fun cell(view: View?, side: Int, weight: Float = 1f) = addView(
+                FrameLayout(context).apply { view?.let { addView(it, FrameLayout.LayoutParams(side, side, Gravity.CENTER)) } },
+                LinearLayout.LayoutParams(0, dp(96), weight),
+            )
+            cell(thumbnail, dp(54))
+            cell(import, dp(48))
+            cell(shutter, dp(80), 1.6f)
+            cell(null, 0, 0.4f)
+            cell(flip, dp(54), 1.6f)
+        }
+        val handle = icon(R.drawable.ic_up, "All films") {
+            showPresets(Lab.latest?.thumbnail ?: sampleScene(), stockIndex, { openEditor(null) }) { selectStock(it.index) }
+        }.apply { background = ripple(rounded(Color.BLACK, 12, Ui.RAISED)) }
+
         val screen = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
-            addView(top)
-            addView(frame, LinearLayout.LayoutParams(MATCH_PARENT, 0, 1f))
-            addView(zooms)
+            addView(top, LinearLayout.LayoutParams(MATCH_PARENT, dp(56)))
+            addView(FrameLayout(context).apply {
+                addView(frame, FrameLayout.LayoutParams(MATCH_PARENT, MATCH_PARENT, Gravity.CENTER))
+            }, LinearLayout.LayoutParams(MATCH_PARENT, 0, 1f))
+            addView(stockStrip, LinearLayout.LayoutParams(MATCH_PARENT, dp(48)))
             addView(controls)
-            addView(LinearLayout(context).apply { gravity = Gravity.CENTER; addView(stockButton) })
+            addView(handle, LinearLayout.LayoutParams(dp(92), dp(40)).apply {
+                gravity = Gravity.CENTER_HORIZONTAL
+                bottomMargin = dp(8)
+            })
         }
         setContentInsideBars(screen)
+    }
+
+    private fun toggleQuick() {
+        val open = quick.visibility != View.VISIBLE
+        quick.visibility = if (open) View.VISIBLE else View.GONE
+        zooms.visibility = if (open) View.GONE else View.VISIBLE
+        moreButton.setImageResource(if (open) R.drawable.ic_up else R.drawable.ic_down)
+        if (open) quick.rise()
+    }
+
+    private fun cycleTimer() {
+        timerSeconds = when (timerSeconds) { 0 -> 3; 3 -> 10; else -> 0 }
+        val on = timerSeconds != 0
+        timerReading.text = if (on) "${timerSeconds}s" else ""
+        timerReading.visibility = if (on) View.VISIBLE else View.GONE
+        timerButton.contentDescription = if (on) "Timer ${timerSeconds} seconds" else "Timer off"
+        timerTile.set(name = if (on) "${timerSeconds}s" else "Timer", on = on)
+        announce(if (on) "TIMER ${timerSeconds}s" else "TIMER OFF")
+    }
+
+    private fun cycleGrid() {
+        overlay.grid = (overlay.grid + 1) % ViewfinderOverlay.GRIDS.size
+        val on = overlay.grid != 0
+        val name = if (on) ViewfinderOverlay.GRIDS[overlay.grid] else "Grid"
+        gridTile.set(name = name, on = on)
+        announce(if (on) name.uppercase() else "GRID OFF")
     }
 
     private fun setZoomTo(value: Float) {
         zoom = value.coerceIn(1f, camera.maxZoom)
         camera.setZoom(zoom)
-        zoomReading.text = String.format("%.1f×", zoom)
+        showZoom()
+    }
+
+    /** The ringed half of the zoom pill shows the exact zoom. */
+    private fun showZoom() {
+        val far = zoom >= 2f
+        for ((view, on) in listOf(zoomOne to !far, zoomTwo to far)) {
+            view.background = if (on) rounded(Color.TRANSPARENT, 16, Ui.TEXT) else null
+        }
+        zoomOne.text = if (far || zoom == 1f) "1×" else String.format("%.1f×", zoom)
+        zoomTwo.text = if (!far) "2" else if (zoom == 2f) "2×" else String.format("%.1f×", zoom)
     }
 
     private fun announce(message: String) {
         toastPill.text = message
-        toastPill.visibility = View.VISIBLE
+        toastPill.animate().alpha(1f).setDuration(80).start()
         main.removeCallbacks(hidePill)
         main.postDelayed(hidePill, 1100)
+    }
+
+    private fun centreStock(smooth: Boolean) {
+        val name = stockNames.getOrNull(stockIndex) ?: return
+        val x = name.left + name.width / 2 - stockStrip.width / 2
+        if (smooth) stockStrip.smoothScrollTo(x, 0) else stockStrip.scrollTo(x, 0)
     }
 
     @SuppressLint("ClickableViewAccessibility")
@@ -234,7 +366,7 @@ class CameraActivity : Activity() {
             override fun onScale(detector: ScaleGestureDetector): Boolean {
                 zoom = (zoom * detector.scaleFactor).coerceIn(1f, camera.maxZoom)
                 camera.setZoom(zoom)
-                zoomReading.text = String.format("%.1fx", zoom)
+                showZoom()
                 return true
             }
         })
@@ -280,7 +412,8 @@ class CameraActivity : Activity() {
     private fun selectStock(index: Int) {
         stockIndex = index
         prefs.edit().putString("stock", stock.id).apply()
-        stockButton.text = stock.name
+        stockNames.forEachIndexed { i, name -> name.setTextColor(if (i == index) Ui.ACCENT else Ui.TEXT) }
+        centreStock(true)
         announce(stock.name.uppercase())
         applyLook()
     }
@@ -327,8 +460,10 @@ class CameraActivity : Activity() {
     private fun onCameraReady() {
         busy = false
         zoom = 1f
-        zoomReading.text = "1.0x"
+        showZoom()
         flashButton.visibility = if (camera.hasFlash) View.VISIBLE else View.GONE
+        flashTile.alpha = if (camera.hasFlash) 1f else 0.3f
+        flashTile.isEnabled = camera.hasFlash
         camera.setFlash(flash)
         exposureHolder.removeAllViews()
         val range = camera.exposureRange
@@ -344,11 +479,13 @@ class CameraActivity : Activity() {
 
     private fun cycleFlash() {
         flash = when (flash) { Flash.OFF -> Flash.AUTO; Flash.AUTO -> Flash.ON; Flash.ON -> Flash.OFF }
-        flashButton.setIcon(when (flash) {
+        val picture = when (flash) {
             Flash.OFF -> R.drawable.ic_flash_off
             Flash.AUTO -> R.drawable.ic_flash_auto
             Flash.ON -> R.drawable.ic_flash_on
-        })
+        }
+        flashButton.setImageResource(picture)
+        flashTile.set(res = picture, on = flash != Flash.OFF)
         flashButton.contentDescription = "Flash " + flash.name.lowercase()
         camera.setFlash(flash)
         announce("FLASH " + flash.name)
@@ -372,12 +509,12 @@ class CameraActivity : Activity() {
         var left = 0
         override fun run() {
             if (left > 0) {
-                countdown.text = "$left"
+                countdown.value = left
                 left--
                 main.postDelayed(this, 1000)
                 return
             }
-            countdown.text = ""
+            countdown.value = 0
             val chosen = stock
             camera.takePicture(deviceDegrees) { jpeg ->
                 busy = false
@@ -435,7 +572,7 @@ class CameraActivity : Activity() {
     override fun onPause() {
         resumed = false
         main.removeCallbacks(tick)
-        countdown.text = ""
+        countdown.value = 0
         busy = false
         camera.close()
         texture = null // the GL surface is rebuilt on resume
@@ -453,29 +590,14 @@ class CameraActivity : Activity() {
     }
 }
 
-/** Fits its children into the largest 3:4 box, the shape of the photos. */
+/** The largest 3:4 box, the shape of the photos. Children are placed inside it as in any frame. */
 private class ThreeByFour(context: android.content.Context) : FrameLayout(context) {
     override fun onMeasure(widthSpec: Int, heightSpec: Int) {
-        val width = MeasureSpec.getSize(widthSpec)
-        val height = MeasureSpec.getSize(heightSpec)
-        val w = minOf(width, height * 3 / 4)
-        val h = w * 4 / 3
-        for (i in 0 until childCount) {
-            getChildAt(i).measure(
-                MeasureSpec.makeMeasureSpec(w, MeasureSpec.EXACTLY),
-                MeasureSpec.makeMeasureSpec(h, MeasureSpec.EXACTLY),
-            )
-        }
-        setMeasuredDimension(width, height)
-    }
-
-    override fun onLayout(changed: Boolean, left: Int, top: Int, right: Int, bottom: Int) {
-        for (i in 0 until childCount) {
-            val child = getChildAt(i)
-            val x = (right - left - child.measuredWidth) / 2
-            val y = (bottom - top - child.measuredHeight) / 2
-            child.layout(x, y, x + child.measuredWidth, y + child.measuredHeight)
-        }
+        val w = minOf(MeasureSpec.getSize(widthSpec), MeasureSpec.getSize(heightSpec) * 3 / 4)
+        super.onMeasure(
+            MeasureSpec.makeMeasureSpec(w, MeasureSpec.EXACTLY),
+            MeasureSpec.makeMeasureSpec(w * 4 / 3, MeasureSpec.EXACTLY),
+        )
     }
 }
 
@@ -512,7 +634,7 @@ class ViewfinderOverlay(context: android.content.Context) : View(context) {
 
     override fun onDraw(canvas: Canvas) {
         if (grid != 0) {
-            line.color = Color.argb(110, 255, 255, 255)
+            line.color = Color.argb(80, 255, 255, 255)
             line.strokeWidth = context.dp(1).toFloat()
             val w = width.toFloat()
             val h = height.toFloat()
@@ -532,9 +654,56 @@ class ViewfinderOverlay(context: android.content.Context) : View(context) {
             }
         }
         focus?.let { (x, y) ->
-            line.color = Ui.ACCENT
-            line.strokeWidth = context.dp(2).toFloat()
+            line.color = Color.WHITE
+            line.strokeWidth = context.dp(1).toFloat()
             canvas.drawCircle(x, y, context.dp(30).toFloat(), line)
+            line.color = Ui.ACCENT
+            line.strokeWidth = context.dp(4).toFloat()
+            canvas.drawPoint(x, y, line)
         }
+    }
+}
+
+/** The self-timer, counted down in dots. */
+private class DotNumber(context: android.content.Context) : View(context) {
+    /** Zero shows nothing. */
+    var value = 0
+        set(v) {
+            field = v
+            contentDescription = if (v > 0) "$v" else null
+            invalidate()
+        }
+
+    private val paint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+        color = Color.WHITE
+        setShadowLayer(12f, 0f, 0f, Color.argb(120, 0, 0, 0))
+    }
+
+    override fun onDraw(canvas: Canvas) {
+        if (value <= 0) return
+        val digits = value.toString().map { GLYPHS[it - '0'] }
+        val gap = context.dp(14).toFloat()
+        val columns = digits.size * 6 - 1
+        var x = (width - (columns - 1) * gap) / 2
+        val y = height / 2f - 3 * gap
+        for (rows in digits) {
+            for (row in 0 until 7) for (column in 0 until 5) {
+                if (rows[row] and (16 shr column) != 0) {
+                    canvas.drawCircle(x + column * gap, y + row * gap, gap * 0.38f, paint)
+                }
+            }
+            x += 6 * gap
+        }
+    }
+
+    private companion object {
+        /** 5 x 7 digits, one bit per dot. */
+        val GLYPHS = arrayOf(
+            intArrayOf(14, 17, 19, 21, 25, 17, 14), intArrayOf(4, 12, 4, 4, 4, 4, 14),
+            intArrayOf(14, 17, 1, 2, 4, 8, 31), intArrayOf(30, 1, 1, 14, 1, 1, 30),
+            intArrayOf(2, 6, 10, 18, 31, 2, 2), intArrayOf(31, 16, 30, 1, 1, 17, 14),
+            intArrayOf(6, 8, 16, 30, 17, 17, 14), intArrayOf(31, 1, 2, 4, 8, 8, 8),
+            intArrayOf(14, 17, 17, 14, 17, 17, 14), intArrayOf(14, 17, 17, 15, 1, 2, 12),
+        )
     }
 }

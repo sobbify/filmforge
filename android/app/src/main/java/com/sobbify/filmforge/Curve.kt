@@ -79,24 +79,31 @@ data class Prep(val warmth: Float = 0f, val shadows: Float = 0f, val highlights:
 @SuppressLint("ViewConstructor", "ClickableViewAccessibility")
 class CurveView(context: Context, start: List<Float>, private val changed: (List<Float>) -> Unit) : View(context) {
     private val points = start.toMutableList()
-    private val paint = Paint(Paint.ANTI_ALIAS_FLAG).apply { strokeWidth = 5f }
+    private val paint = Paint(Paint.ANTI_ALIAS_FLAG)
     private var held = 0
-    private val pad = 30f
+    private val density = resources.displayMetrics.density
+    private val pad = 16 * density
 
     override fun onDraw(canvas: Canvas) {
         val w = width - 2 * pad
         val h = height - 2 * pad
-        paint.color = Color.DKGRAY
+        paint.color = Color.rgb(46, 46, 46)
+        paint.strokeWidth = density
         for (i in 0..4) {
             canvas.drawLine(pad + w * i / 4, pad, pad + w * i / 4, pad + h, paint)
             canvas.drawLine(pad, pad + h * i / 4, pad + w, pad + h * i / 4, paint)
         }
-        paint.color = Ui.ACCENT
+        paint.color = Color.WHITE
+        paint.strokeWidth = 2 * density
+        paint.strokeCap = Paint.Cap.ROUND
         for (i in 0 until 64) {
             canvas.drawLine(pad + w * i / 64, pad + h * (1 - Curve.at(points, i / 64f)),
                 pad + w * (i + 1) / 64, pad + h * (1 - Curve.at(points, (i + 1) / 64f)), paint)
         }
-        points.forEachIndexed { i, v -> canvas.drawCircle(pad + w * i / 4, pad + h * (1 - v), 18f, paint) }
+        points.forEachIndexed { i, v ->
+            paint.color = if (i == held) Ui.ACCENT else Color.WHITE
+            canvas.drawCircle(pad + w * i / 4, pad + h * (1 - v), 6 * density, paint)
+        }
     }
 
     override fun onTouchEvent(e: MotionEvent): Boolean {
