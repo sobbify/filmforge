@@ -28,3 +28,6 @@ LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
 OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 SOFTWARE.
 ```
+
+The Android app bundles Schibsted Grotesk, Newsreader and DM Mono under the SIL Open Font License 1.1.
+See `android/app/src/main/assets/licenses/`.

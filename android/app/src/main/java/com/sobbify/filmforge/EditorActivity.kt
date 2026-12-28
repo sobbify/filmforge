@@ -52,7 +52,7 @@ class EditorActivity : Activity() {
     private val main = Handler(Looper.getMainLooper())
     private val worker = Executors.newSingleThreadExecutor()
 
-    private lateinit var picture: ImageView
+    private lateinit var picture: ZoomView
     private lateinit var cropView: CropView
     private lateinit var spinner: ProgressBar
     private lateinit var panel: LinearLayout
@@ -123,10 +123,9 @@ class EditorActivity : Activity() {
 
     @SuppressLint("ClickableViewAccessibility")
     private fun buildScreen() {
-        picture = ImageView(this).apply {
-            scaleType = ImageView.ScaleType.FIT_CENTER
-            contentDescription = "Preview. Hold to see the original."
-            zoomable { held -> setImageBitmap(if (held) before else after ?: before) }
+        picture = ZoomView(this).apply {
+            contentDescription = "Preview. Pinch or double tap to zoom, hold to see the original."
+            onHold = { held -> setImageBitmap(if (held) before else after ?: before) }
         }
         cropView = CropView(this) { crop ->
             change(edit.copy(geometry = edit.geometry.copy(crop = crop)))
@@ -562,6 +561,6 @@ class EditorActivity : Activity() {
         const val EXTRA_FROM_CAMERA = "fromCamera"
         private const val STATE_URI = "uri"
         private const val PICK = 1
-        private const val PREVIEW_SIDE = 1200
+        private const val PREVIEW_SIDE = 1600
     }
 }

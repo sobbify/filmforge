@@ -136,4 +136,26 @@ object Photos {
         }
         return uri
     }
+
+    /** FilmForge's finished pictures, newest first. Originals are left out. */
+    fun finished(context: Context): List<Uri> {
+        val images = android.provider.MediaStore.Images.Media.EXTERNAL_CONTENT_URI
+        val path = android.provider.MediaStore.Images.Media.RELATIVE_PATH
+        val found = ArrayList<Uri>()
+        context.contentResolver.query(
+            images, arrayOf(android.provider.MediaStore.Images.Media._ID),
+            "$path LIKE ? AND $path NOT LIKE ?", arrayOf("Pictures/FilmForge%", "%Originals%"),
+            "${android.provider.MediaStore.Images.Media.DATE_ADDED} DESC, ${android.provider.MediaStore.Images.Media._ID} DESC",
+        )?.use {
+            while (it.moveToNext()) found.add(android.content.ContentUris.withAppendedId(images, it.getLong(0)))
+        }
+        return found
+    }
+
+    /** A thumbnail of the latest finished picture, or null when there is none. */
+    fun newest(context: Context): android.graphics.Bitmap? = runCatching {
+        finished(context).firstOrNull()?.let {
+            context.contentResolver.loadThumbnail(it, android.util.Size(300, 300), null)
+        }
+    }.getOrNull()
 }

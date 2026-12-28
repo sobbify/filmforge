@@ -9,7 +9,6 @@ import android.graphics.Canvas
 import android.graphics.Color
 import android.graphics.Paint
 import android.graphics.SurfaceTexture
-import android.graphics.Typeface
 import android.media.MediaActionSound
 import android.net.Uri
 import android.os.Bundle
@@ -34,6 +33,8 @@ import com.sobbify.filmforge.Ui.circle
 import com.sobbify.filmforge.Ui.dp
 import com.sobbify.filmforge.Ui.icon
 import com.sobbify.filmforge.Ui.label
+import com.sobbify.filmforge.Ui.serif
+import com.sobbify.filmforge.Ui.weight
 import com.sobbify.filmforge.Ui.pill
 import com.sobbify.filmforge.Ui.ripple
 import com.sobbify.filmforge.Ui.rise
@@ -128,7 +129,7 @@ class CameraActivity : Activity() {
             visibility = View.GONE
             addView(label("Allow camera access\nto shoot film.", 22f).apply {
                 gravity = Gravity.CENTER
-                typeface = Typeface.SERIF
+                typeface = serif()
             })
             addView(pill("Allow camera", Ui.PAPER, Ui.INK) { requestCamera() },
                 LinearLayout.LayoutParams(WRAP_CONTENT, dp(48)).apply { topMargin = dp(24) })
@@ -173,7 +174,7 @@ class CameraActivity : Activity() {
                 exportSize = when (exportSize) { 2048 -> 3072; 3072 -> 4096; else -> 2048 }
                 prefs.edit().putInt("size", exportSize).apply()
                 sizeTile.set(name = "${exportSize}px")
-                announce("LONG SIDE ${exportSize}px")
+                announce("Long side ${exportSize} px")
             }
         }
         exposureHolder = FrameLayout(this)
@@ -228,8 +229,7 @@ class CameraActivity : Activity() {
         // Film stocks sit where a camera keeps its modes.
         val names = LinearLayout(this).apply { gravity = Gravity.CENTER_VERTICAL }
         Film.stocks.forEachIndexed { i, film ->
-            val name = label(film.name.uppercase(), 13f).apply {
-                letterSpacing = 0.1f
+            val name = label(film.name, 15f).apply {
                 gravity = Gravity.CENTER
                 setPadding(dp(13), 0, dp(13), 0)
                 contentDescription = film.name
@@ -320,7 +320,7 @@ class CameraActivity : Activity() {
         timerReading.visibility = if (on) View.VISIBLE else View.GONE
         timerButton.contentDescription = if (on) "Timer ${timerSeconds} seconds" else "Timer off"
         timerTile.set(name = if (on) "${timerSeconds}s" else "Timer", on = on)
-        announce(if (on) "TIMER ${timerSeconds}s" else "TIMER OFF")
+        announce(if (on) "Timer ${timerSeconds}s" else "Timer off")
     }
 
     private fun cycleGrid() {
@@ -328,7 +328,7 @@ class CameraActivity : Activity() {
         val on = overlay.grid != 0
         val name = if (on) ViewfinderOverlay.GRIDS[overlay.grid] else "Grid"
         gridTile.set(name = name, on = on)
-        announce(if (on) name.uppercase() else "GRID OFF")
+        announce(if (on) name else "Grid off")
     }
 
     private fun setZoomTo(value: Float) {
@@ -412,9 +412,12 @@ class CameraActivity : Activity() {
     private fun selectStock(index: Int) {
         stockIndex = index
         prefs.edit().putString("stock", stock.id).apply()
-        stockNames.forEachIndexed { i, name -> name.setTextColor(if (i == index) Ui.ACCENT else Ui.TEXT) }
+        stockNames.forEachIndexed { i, name ->
+            name.setTextColor(if (i == index) Ui.ACCENT else Ui.MUTED)
+            name.weight(if (i == index) 700 else 500)
+        }
         centreStock(true)
-        announce(stock.name.uppercase())
+        announce(stock.name)
         applyLook()
     }
 
@@ -488,7 +491,7 @@ class CameraActivity : Activity() {
         flashTile.set(res = picture, on = flash != Flash.OFF)
         flashButton.contentDescription = "Flash " + flash.name.lowercase()
         camera.setFlash(flash)
-        announce("FLASH " + flash.name)
+        announce("Flash " + flash.name.lowercase())
     }
 
     private fun flip() {
@@ -530,9 +533,18 @@ class CameraActivity : Activity() {
         tick.run()
     }
 
+    /** The newest picture on the phone, so the gallery button is right after a restart or a delete. */
+    private fun showLatest() {
+        if (tables.isShutdown) return
+        tables.execute {
+            val picture = Photos.newest(this)
+            main.post { thumbnail.setImageBitmap(picture) }
+        }
+    }
+
     private fun showLab(error: String?) {
         error?.let(::toast)
-        thumbnail.setImageBitmap(Lab.latest?.thumbnail)
+        showLatest()
         thumbnail.alpha = if (Lab.pending > 0) 0.4f else 1f
     }
 

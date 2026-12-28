@@ -41,11 +41,21 @@ object Ui {
 
     fun Context.dp(value: Int) = (value * resources.displayMetrics.density).roundToInt()
 
+    // Schibsted Grotesk for the interface, Newsreader for titles, DM Mono for readings.
+    fun Context.sans(): Typeface = resources.getFont(R.font.schibsted)
+    fun Context.serif(): Typeface = resources.getFont(R.font.newsreader)
+    fun Context.mono(): Typeface = resources.getFont(R.font.dmmono)
+
+    /** The interface and title fonts are variable, so weight is set on their axis. */
+    fun TextView.weight(value: Int) {
+        fontVariationSettings = "'wght' $value"
+    }
+
     fun Context.label(text: String, size: Float = 13f, color: Int = TEXT) = TextView(this).apply {
         this.text = text
         textSize = size
         setTextColor(color)
-        typeface = Typeface.SANS_SERIF
+        typeface = sans()
         includeFontPadding = false
     }
 
@@ -90,6 +100,7 @@ object Ui {
     /** A text button shaped as a pill. */
     fun Context.pill(text: String, fill: Int = SURFACE, color: Int = TEXT, onClick: (TextView) -> Unit) =
         label(text, 15f, color).apply {
+            weight(600)
             gravity = Gravity.CENTER
             minHeight = dp(44)
             minWidth = dp(48)
@@ -173,8 +184,8 @@ object Ui {
         name: String, min: Float, max: Float, value: Float, step: Float,
         format: (Float) -> String, onChange: (Float) -> Unit,
     ): View {
-        val title = label(name.uppercase(), 11f, MUTED).apply { letterSpacing = 0.12f }
-        val reading = label(format(value), 14f).apply { typeface = Typeface.MONOSPACE }
+        val title = label(name, 14f).apply { weight(500) }
+        val reading = label(format(value), 13f, MUTED).apply { typeface = mono() }
         val rest = ((0f.coerceIn(min, max) - min) / (max - min))
         val bar = DotBar(this, rest).apply {
             this.max = ((max - min) / step).roundToInt()
@@ -217,8 +228,8 @@ object Ui {
             orientation = LinearLayout.VERTICAL
             background = rounded(SURFACE, 28, LINE)
             setPadding(dp(8), dp(20), dp(8), dp(12))
-            addView(label(title, 22f).apply {
-                typeface = Typeface.SERIF
+            addView(label(title, 24f).apply {
+                typeface = serif()
                 setPadding(dp(16), 0, dp(16), dp(12))
             })
             addView(ScrollView(context).apply { addView(body) }, LinearLayout.LayoutParams(MATCH_PARENT, 0, 1f))

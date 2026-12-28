@@ -2,7 +2,6 @@ package com.sobbify.filmforge
 
 import android.app.Activity
 import android.app.AlertDialog
-import android.content.ContentUris
 import android.content.Intent
 import android.net.Uri
 import android.os.Build
@@ -13,18 +12,18 @@ import android.view.Gravity
 import android.view.ViewGroup
 import android.view.ViewGroup.LayoutParams.MATCH_PARENT
 import android.view.ViewGroup.LayoutParams.WRAP_CONTENT
-import android.graphics.Typeface
 import android.graphics.drawable.GradientDrawable
 import android.view.View
 import android.widget.AbsListView
 import android.widget.BaseAdapter
-import android.widget.FrameLayout
 import android.widget.GridView
 import android.widget.ImageView
 import android.widget.LinearLayout
 import com.sobbify.filmforge.Ui.dp
 import com.sobbify.filmforge.Ui.icon
 import com.sobbify.filmforge.Ui.label
+import com.sobbify.filmforge.Ui.mono
+import com.sobbify.filmforge.Ui.serif
 import com.sobbify.filmforge.Ui.rounded
 import com.sobbify.filmforge.Ui.setContentInsideBars
 
@@ -51,14 +50,7 @@ class GalleryActivity : Activity() {
     }
 
     private fun reload() {
-        val base = MediaStore.Images.Media.EXTERNAL_CONTENT_URI
-        val found = ArrayList<Uri>()
-        contentResolver.query(base, arrayOf(MediaStore.Images.Media._ID),
-            "${MediaStore.Images.Media.RELATIVE_PATH} LIKE ? AND ${MediaStore.Images.Media.RELATIVE_PATH} NOT LIKE ?",
-            arrayOf("Pictures/FilmForge%", "%Originals%"), // only finished pictures
-            "${MediaStore.Images.Media.DATE_ADDED} DESC")?.use {
-            while (it.moveToNext()) found.add(ContentUris.withAppendedId(base, it.getLong(0)))
-        }
+        val found = Photos.finished(this)
         items = found
         selected.retainAll(found.toSet())
         if (viewing !in found) viewing = null
@@ -68,19 +60,19 @@ class GalleryActivity : Activity() {
     private fun show() {
         val screen = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
         val open = viewing
-        fun header(title: String, action: View?) = FrameLayout(this).apply {
+        // Back on the left, the title beside it, actions in the top right corner.
+        fun header(title: String, vararg actions: View) = LinearLayout(this).apply {
+            gravity = Gravity.CENTER_VERTICAL
             setPadding(dp(8), 0, dp(8), 0)
-            addView(icon(R.drawable.ic_back, "Back") { if (viewing != null) { viewing = null; show() } else finish() },
-                FrameLayout.LayoutParams(dp(48), dp(48), Gravity.START or Gravity.CENTER_VERTICAL))
-            addView(label(title, 20f).apply { typeface = Typeface.SERIF },
-                FrameLayout.LayoutParams(WRAP_CONTENT, WRAP_CONTENT, Gravity.CENTER))
-            action?.let { addView(it, FrameLayout.LayoutParams(WRAP_CONTENT, dp(48), Gravity.END or Gravity.CENTER_VERTICAL)) }
+            addView(icon(R.drawable.ic_back, "Back") { if (viewing != null) { viewing = null; show() } else finish() })
+            addView(label(title, 28f).apply { typeface = serif(); setPadding(dp(8), 0, 0, 0) },
+                LinearLayout.LayoutParams(0, WRAP_CONTENT, 1f))
+            actions.forEach { addView(it) }
         }
         if (open != null) {
-            screen.addView(header("", null), LinearLayout.LayoutParams(MATCH_PARENT, dp(64)))
-            val picture = ImageView(this)
+            screen.addView(header(""), LinearLayout.LayoutParams(MATCH_PARENT, dp(64)))
+            val picture = ZoomView(this)
             runCatching { picture.setImageBitmap(Photos.decode(this, open, 3072)) }
-            picture.zoomable()
             screen.addView(picture, LinearLayout.LayoutParams(MATCH_PARENT, 0, 1f))
             val dock = LinearLayout(this).apply {
                 background = rounded(Ui.SURFACE, 40)
@@ -101,15 +93,18 @@ class GalleryActivity : Activity() {
                 setMargins(dp(24), dp(12), dp(24), dp(12))
             })
         } else {
-            val delete = if (selected.isEmpty()) null else LinearLayout(this).apply {
-                gravity = Gravity.CENTER_VERTICAL
-                addView(label("${selected.size}", 15f, Ui.ACCENT))
-                addView(icon(R.drawable.ic_delete, "Delete selected") { confirm(selected.toList()) })
+            val actions = ArrayList<View>()
+            if (selected.isNotEmpty()) {
+                actions.add(label("${selected.size}", 14f, Ui.ACCENT).apply { typeface = mono() })
+                actions.add(icon(R.drawable.ic_delete, "Delete selected") { confirm(selected.toList()) })
             }
-            screen.addView(header("Gallery", delete), LinearLayout.LayoutParams(MATCH_PARENT, dp(64)))
+            actions.add(icon(R.drawable.ic_open, "Import a photo") {
+                startActivity(Intent(this, EditorActivity::class.java))
+            })
+            screen.addView(header("Gallery", *actions.toTypedArray()), LinearLayout.LayoutParams(MATCH_PARENT, dp(72)))
             if (items.isEmpty()) {
                 screen.addView(label("No photos yet.", 22f, Ui.MUTED).apply {
-                    typeface = Typeface.SERIF
+                    typeface = serif()
                     gravity = Gravity.CENTER
                 }, LinearLayout.LayoutParams(MATCH_PARENT, 0, 1f))
             } else {

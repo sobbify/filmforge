@@ -5,12 +5,10 @@ import android.app.Activity
 import android.app.Dialog
 import android.graphics.Bitmap
 import android.graphics.Color
-import android.graphics.Typeface
 import android.media.ThumbnailUtils
 import android.view.Gravity
 import android.view.MotionEvent
 import android.view.View
-import android.widget.FrameLayout
 import android.view.ViewGroup.LayoutParams.MATCH_PARENT
 import android.view.ViewGroup.LayoutParams.WRAP_CONTENT
 import android.widget.HorizontalScrollView
@@ -21,6 +19,8 @@ import com.sobbify.filmforge.Ui.dp
 import com.sobbify.filmforge.Ui.icon
 import com.sobbify.filmforge.Ui.keepInsideBars
 import com.sobbify.filmforge.Ui.label
+import com.sobbify.filmforge.Ui.mono
+import com.sobbify.filmforge.Ui.serif
 import com.sobbify.filmforge.Ui.ripple
 import com.sobbify.filmforge.Ui.rounded
 import java.util.concurrent.Executors
@@ -78,13 +78,12 @@ fun Activity.showPresets(sample: Bitmap, current: Int, open: () -> Unit, pick: (
             setPadding(dp(18), dp(24), dp(18), dp(18))
             background = ripple(rounded(Ui.PAPER, 28))
             addView(picture, LinearLayout.LayoutParams(MATCH_PARENT, 0, 1f))
-            addView(label(stock.name, 30f, Ui.INK).apply { typeface = Typeface.SERIF; maxLines = 1; setPadding(0, dp(20), 0, 0) })
+            addView(label(stock.name, 30f, Ui.INK).apply { typeface = serif(); maxLines = 1; setPadding(0, dp(20), 0, 0) })
             addView(label(stock.descriptor, 14f, Ui.INK).apply { maxLines = 2; setPadding(0, dp(8), 0, 0) })
-            addView(label("FILM  |  P ${i + 1}", 11f, Color.DKGRAY).apply {
-                letterSpacing = 0.1f
-                gravity = Gravity.END
-                setPadding(0, dp(12), 0, 0)
-            }, LinearLayout.LayoutParams(MATCH_PARENT, WRAP_CONTENT))
+            addView(label(String.format("%02d / %02d", i + 1, Film.stocks.size), 12f, Color.DKGRAY).apply {
+                typeface = mono()
+                setPadding(0, dp(16), 0, 0)
+            })
             contentDescription = "Use " + stock.name
             setOnClickListener { pick(stock); dialog.dismiss() }
         }
@@ -92,8 +91,10 @@ fun Activity.showPresets(sample: Bitmap, current: Int, open: () -> Unit, pick: (
         // A swatch: the stock's average colour over a numbered label.
         val colour = View(this).apply { setBackgroundColor(Ui.RAISED) }
         colours.add(colour)
-        val number = label("P        ${i + 1}", 11f, Ui.INK).apply {
-            gravity = Gravity.CENTER
+        val number = label(String.format("%02d", i + 1), 11f, Ui.INK).apply {
+            typeface = mono()
+            gravity = Gravity.CENTER_VERTICAL
+            setPadding(dp(8), 0, 0, 0)
             setBackgroundColor(Color.rgb(200, 200, 200))
         }
         val tile = LinearLayout(this).apply {
@@ -108,11 +109,13 @@ fun Activity.showPresets(sample: Bitmap, current: Int, open: () -> Unit, pick: (
         swatches.addView(tile, LinearLayout.LayoutParams(dp(60), dp(56)).apply { marginEnd = dp(8) })
     }
 
-    val header = FrameLayout(this).apply {
-        setPadding(dp(8), 0, dp(8), 0)
-        addView(icon(R.drawable.ic_plus, "Open a photo") { dialog.dismiss(); open() },
-            FrameLayout.LayoutParams(dp(48), dp(48), Gravity.START or Gravity.CENTER_VERTICAL))
-        addView(label("Film", 17f), FrameLayout.LayoutParams(WRAP_CONTENT, WRAP_CONTENT, Gravity.CENTER))
+    // Title on the left; open and close together in the top right.
+    val header = LinearLayout(this).apply {
+        gravity = Gravity.CENTER_VERTICAL
+        setPadding(dp(24), 0, dp(8), 0)
+        addView(label("Films", 28f).apply { typeface = serif() }, LinearLayout.LayoutParams(0, WRAP_CONTENT, 1f))
+        addView(icon(R.drawable.ic_open, "Open a photo") { dialog.dismiss(); open() })
+        addView(icon(R.drawable.ic_close, "Close") { dialog.dismiss() })
     }
     val screen = LinearLayout(this).apply {
         orientation = LinearLayout.VERTICAL
@@ -120,10 +123,7 @@ fun Activity.showPresets(sample: Bitmap, current: Int, open: () -> Unit, pick: (
         keepInsideBars()
         addView(header, LinearLayout.LayoutParams(MATCH_PARENT, dp(64)))
         addView(pager, LinearLayout.LayoutParams(MATCH_PARENT, 0, 1f))
-        addView(strip, LinearLayout.LayoutParams(MATCH_PARENT, dp(72)).apply { topMargin = dp(24) })
-        addView(icon(R.drawable.ic_close, "Close") { dialog.dismiss() }.apply {
-            background = ripple(rounded(Color.BLACK, 28, Ui.RAISED))
-        }, LinearLayout.LayoutParams(dp(56), dp(56)).apply { setMargins(0, dp(16), 0, dp(20)) })
+        addView(strip, LinearLayout.LayoutParams(MATCH_PARENT, dp(72)).apply { topMargin = dp(20); bottomMargin = dp(20) })
     }
     dialog.setContentView(screen)
     dialog.show()
