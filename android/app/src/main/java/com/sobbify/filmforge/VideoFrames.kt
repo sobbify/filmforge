@@ -28,6 +28,7 @@ data class VideoLook(
     val glitch: Float = 0f,
     val jitter: Float = 0f,
     val framesPerSecond: Int = 24,
+    val style: Style = Style(),
 ) {
     fun effects() = floatArrayOf(dust, scanLines, glitch, jitter)
 }
@@ -246,13 +247,14 @@ object VideoFrames {
                 finish(result.bitmap, stock.index, stock.autoWhiteBalance, developed == 0, exposure,
                     look.effects(), developed)
 
+                val styled = look.style.apply(result.bitmap, stock)
                 if (encoder == null) encoder = newEncoder(result.bitmap.width, result.bitmap.height, look.framesPerSecond)
                 // Uneven transport: frames arrive a little early or late, and sometimes stick.
                 var shift = ((wobble.nextFloat() - 0.5f) * 0.9f * interval * look.jitter).toLong()
                 if (wobble.nextFloat() < 0.04f * look.jitter) shift += interval * 3 / 2
                 val stamp = max(lastStamp + 1000, time + shift)
                 lastStamp = stamp
-                send(result.bitmap, stamp)
+                send(styled, stamp)
                 drain(false)
                 developed++
                 if (length > 0) progress((time.toFloat() / length).coerceIn(0f, 1f))

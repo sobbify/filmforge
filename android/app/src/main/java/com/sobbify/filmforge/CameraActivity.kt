@@ -55,7 +55,11 @@ class CameraActivity : Activity() {
     private val prefs by lazy { getSharedPreferences("camera", MODE_PRIVATE) }
     private val main = Handler(Looper.getMainLooper())
     private val tables = Executors.newSingleThreadExecutor()
-    private val lutCache = HashMap<Int, ByteArray>()
+    private val lutCache = HashMap<Int, ByteArray>() // used on the tables thread only
+    @Volatile private var lookJob = 0
+    private var style = Style()
+    private lateinit var styleButton: ImageView
+    private lateinit var styleCard: LinearLayout
     private val sound = MediaActionSound()
 
     private lateinit var camera: CameraController
@@ -108,7 +112,7 @@ class CameraActivity : Activity() {
     private lateinit var shutterDot: View
     private val fxNames = listOf("Dust", "Scan lines", "Glitch", "Jitter")
     private val look get() = VideoLook(
-        if (fx[0]) 0.8f else 0f, if (fx[1]) 0.7f else 0f, if (fx[2]) 0.7f else 0f, if (fx[3]) 0.8f else 0f, videoRate,
+        if (fx[0]) 0.8f else 0f, if (fx[1]) 0.7f else 0f, if (fx[2]) 0.7f else 0f, if (fx[3]) 0.8f else 0f, videoRate, style,
     )
     private val clock = object : Runnable {
         override fun run() {
@@ -135,6 +139,7 @@ class CameraActivity : Activity() {
         stockIndex = Film.choices.indexOfFirst { it.id == prefs.getString("stock", "portra") }.coerceAtLeast(0)
         exportSize = prefs.getInt("size", 2048)
         videoRate = prefs.getInt("fps", 24)
+        style = Style(prefs.getFloat("warmth", 0f), prefs.getFloat("tint", 0f), prefs.getFloat("colour", 0f))
         fx.indices.forEach { fx[it] = prefs.getBoolean("fx$it", true) }
         camera = CameraController(this, ::onCameraReady) { message ->
             busy = false
@@ -195,6 +200,25 @@ class CameraActivity : Activity() {
         }
         frame.addView(zooms, FrameLayout.LayoutParams(WRAP_CONTENT, WRAP_CONTENT, Gravity.BOTTOM or Gravity.CENTER_HORIZONTAL).apply { bottomMargin = dp(14) })
         showZoom()
+
+        // The colour pad and its button, beside the zoom.
+        styleButton = icon(R.drawable.ic_tint, "Colour style") { toggleStyle() }.apply {
+            background = ripple(circle(Color.argb(110, 0, 0, 0)))
+            if (!style.neutral) imageTintList = android.content.res.ColorStateList.valueOf(Ui.ACCENT)
+        }
+        frame.addView(styleButton, FrameLayout.LayoutParams(dp(40), dp(40), Gravity.BOTTOM or Gravity.END).apply {
+            setMargins(0, 0, dp(12), dp(12))
+        })
+        styleCard = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            visibility = View.GONE
+            isClickable = true
+            background = rounded(Color.argb(225, 20, 20, 20), 28)
+            setPadding(0, dp(4), 0, dp(8))
+        }
+        frame.addView(styleCard, FrameLayout.LayoutParams(MATCH_PARENT, WRAP_CONTENT, Gravity.BOTTOM).apply {
+            setMargins(dp(6), 0, dp(6), dp(58))
+        })
 
         // The quick settings card, folded away until asked for.
         flashTile = Ui.Tile(this, R.drawable.ic_flash_off, "Flash").apply { setOnClickListener { cycleFlash() } }
@@ -487,7 +511,7 @@ class CameraActivity : Activity() {
     private fun keepClip(file: java.io.File, chosen: Stock, wanted: VideoLook) {
         val app = applicationContext
         // Original keeps the clip as the camera recorded it, so there is nothing to develop.
-        val untouched = chosen.index < 0
+        val untouched = chosen.index < 0 && wanted.style.neutral
         Thread {
             val saved = runCatching {
                 VideoFrames.publish(app, file, "filmforge_${Photos.stamp()}_${if (untouched) chosen.id else "original"}.mp4",
@@ -514,7 +538,7 @@ class CameraActivity : Activity() {
     override fun onActivityResult(requestCode: Int, resultCode: Int, data: Intent?) {
         val uri = data?.data
         if (requestCode == PICK_VIDEO && resultCode == RESULT_OK && uri != null) {
-            if (stock.index < 0) toast("Pick a film first, then import the video")
+            if (stock.index < 0 && style.neutral) toast("Pick a film or a colour style first")
             else VideoLab.develop(this, uri, stock, look)
         }
     }
@@ -528,6 +552,8 @@ class CameraActivity : Activity() {
 
     private fun toggleQuick() {
         val open = quick.visibility != View.VISIBLE
+        if (open) styleCard.visibility = View.GONE
+        styleButton.visibility = if (open) View.GONE else View.VISIBLE
         quick.visibility = if (open) View.VISIBLE else View.GONE
         zooms.visibility = if (open) View.GONE else View.VISIBLE
         moreButton.setImageResource(if (open) R.drawable.ic_up else R.drawable.ic_down)
@@ -643,22 +669,64 @@ class CameraActivity : Activity() {
         applyLook()
     }
 
-    /** Builds the stock's viewfinder table once, then shows it. */
+    /** Builds the stock's viewfinder table once, lays the style over it and shows it. */
     private fun applyLook() {
         val wanted = stock
-        if (wanted.index < 0) return preview.setLook(null, 0f)
-        val cached = lutCache[wanted.index]
-        if (cached != null) {
-            preview.setLook(cached, wanted.vignette)
-            return
-        }
+        val chosen = style
+        val job = ++lookJob
+        if (wanted.index < 0 && chosen.neutral) return preview.setLook(null, 0f)
+        if (tables.isShutdown) return
         tables.execute {
-            val table = Film.previewLut(wanted.index, Film.LUT_SIZE, wanted.autoWhiteBalance)
-            main.post {
-                lutCache[wanted.index] = table
-                if (stock == wanted) preview.setLook(table, wanted.vignette)
+            if (job != lookJob) return@execute // a newer look is already waiting
+            val base = lutCache.getOrPut(wanted.index) {
+                if (wanted.index < 0) Style.identity()
+                else Film.previewLut(wanted.index, Film.LUT_SIZE, wanted.autoWhiteBalance)
             }
+            val table = chosen.apply(base, wanted)
+            main.post { if (job == lookJob) preview.setLook(table, wanted.vignette) }
         }
+    }
+
+    private fun changeStyle(next: Style) {
+        style = next
+        prefs.edit().putFloat("warmth", next.warmth).putFloat("tint", next.tint).putFloat("colour", next.colour).apply()
+        styleButton.imageTintList = android.content.res.ColorStateList.valueOf(if (next.neutral) Ui.TEXT else Ui.ACCENT)
+        applyLook()
+    }
+
+    private fun fillStyleCard() {
+        styleCard.removeAllViews()
+        fun percent(v: Float) = String.format("%+d", (v * 100).toInt())
+        val reading = label("", 12f, Ui.MUTED).apply { typeface = mono() }
+        fun show() {
+            reading.text = "warm ${percent(style.warmth)}   tint ${percent(style.tint)}"
+        }
+        show()
+        styleCard.addView(LinearLayout(this).apply {
+            gravity = Gravity.CENTER_VERTICAL
+            setPadding(dp(20), 0, dp(8), 0)
+            addView(reading, LinearLayout.LayoutParams(0, WRAP_CONTENT, 1f))
+            addView(pill("Reset", Color.TRANSPARENT) {
+                changeStyle(Style())
+                fillStyleCard()
+            })
+        })
+        styleCard.addView(StylePad(this, style.warmth, style.tint) { warmth, tint ->
+            changeStyle(style.copy(warmth = warmth, tint = tint))
+            show()
+        }, LinearLayout.LayoutParams(dp(188), dp(188)).apply { gravity = Gravity.CENTER_HORIZONTAL })
+        styleCard.addView(slider("Colour", -1f, 1f, style.colour, 0.05f, ::percent) {
+            changeStyle(style.copy(colour = it))
+        })
+    }
+
+    private fun toggleStyle() {
+        val open = styleCard.visibility != View.VISIBLE
+        if (open && quick.visibility == View.VISIBLE) toggleQuick()
+        if (open) fillStyleCard()
+        styleCard.visibility = if (open) View.VISIBLE else View.GONE
+        zooms.visibility = if (open) View.GONE else View.VISIBLE
+        if (open) styleCard.rise()
     }
 
     private fun hasPermission() = checkSelfPermission(Manifest.permission.CAMERA) == PackageManager.PERMISSION_GRANTED
@@ -749,7 +817,7 @@ class CameraActivity : Activity() {
                 busy = false
                 sound.play(MediaActionSound.SHUTTER_CLICK)
                 overlay.blink()
-                Lab.develop(this@CameraActivity, jpeg, chosen, exportSize)
+                Lab.develop(this@CameraActivity, jpeg, chosen, exportSize, style)
             }
         }
     }

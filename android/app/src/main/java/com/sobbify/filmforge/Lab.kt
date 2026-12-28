@@ -26,7 +26,7 @@ object Lab {
     var onChange: ((error: String?) -> Unit)? = null
 
     /** Call on the main thread. */
-    fun develop(context: Context, jpeg: ByteArray, stock: Stock, longSide: Int) {
+    fun develop(context: Context, jpeg: ByteArray, stock: Stock, longSide: Int, style: Style) {
         val app = context.applicationContext
         pending++
         onChange?.invoke(null)
@@ -35,17 +35,18 @@ object Lab {
             var shot: Shot? = null
             try {
                 val stamp = Photos.stamp()
-                if (stock.index < 0) {
+                if (stock.index < 0 && style.neutral) {
                     // Original: the camera's own file, at full size and never re-encoded.
                     val uri = Photos.saveJpeg(app, jpeg, Photos.newName(stock.id, stamp))
                     shot = Shot(uri, uri, stock, ThumbnailUtils.extractThumbnail(Photos.decode(jpeg, 960), 480, 480))
                 } else {
                 val original = Photos.saveOriginal(app, jpeg, Photos.newName("original", stamp))
-                val source = Photos.decode(jpeg, longSide)
+                // Without a film the picture keeps the camera's full size.
+                val source = Photos.decode(jpeg, if (stock.index < 0) 8192 else longSide)
                 // The camera has already metered the shot, so the result matches the viewfinder.
                 val developed = Film.develop(source, stock, FilmSettings(autoExposure = false))
-                val result = if (stock.autoWhiteBalance) {
-                    Film.finish(developed, Finishing(autoWhiteBalance = true))
+                val result = if (stock.autoWhiteBalance || !style.neutral) {
+                    Film.finish(developed, style.finishing(stock.autoWhiteBalance))
                 } else {
                     developed.bitmap
                 }
