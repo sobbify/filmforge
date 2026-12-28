@@ -92,7 +92,7 @@ class EditorActivity : Activity() {
         // Our own pictures carry their stock in the name. Edit the untouched original when there
         // is one, so the film is not applied twice.
         val name = opened?.let { Photos.name(this, it) }?.takeIf { it.startsWith("filmforge_") }
-        val made = name?.let { n -> Film.stocks.firstOrNull { n.endsWith("_${it.id}.jpg") } }
+        val made = name?.let { n -> Film.choices.firstOrNull { n.endsWith("_${it.id}.jpg") } }
         if (name != null && made != null) {
             Photos.find(this, name.removeSuffix("_${made.id}.jpg") + "_original.jpg")?.let {
                 opened = it
@@ -100,7 +100,7 @@ class EditorActivity : Activity() {
             }
         }
         val stock = made
-            ?: Film.stocks.firstOrNull { it.id == intent.getStringExtra(EXTRA_STOCK) }
+            ?: Film.choices.firstOrNull { it.id == intent.getStringExtra(EXTRA_STOCK) }
             ?: Film.stocks.first { it.id == "portra" }
         edit = Edit(
             Geometry(), stock,
@@ -269,7 +269,7 @@ class EditorActivity : Activity() {
 
     private fun chooseFilm() {
         val sample = before ?: return
-        showPresets(sample, edit.stock.index, { pick() }) { s ->
+        showPresets(sample, Film.choices.indexOf(edit.stock), { pick() }) { s ->
             change(edit.copy(stock = s, finishing = edit.finishing.copy(autoWhiteBalance = s.autoWhiteBalance)))
             showTab(Tab.FILM)
         }
@@ -277,6 +277,13 @@ class EditorActivity : Activity() {
 
     private fun filmPanel() {
         val f = edit.film
+        if (edit.stock.index < 0) {
+            // No film, so there is nothing to set beyond choosing one.
+            panel.addView(strip(listOf(Ui.Tile(this, R.drawable.ic_film, edit.stock.name).apply {
+                setOnClickListener { chooseFilm() }
+            })))
+            return
+        }
         tools(listOf(
             Tool(edit.stock.name, R.drawable.ic_film, tap = { chooseFilm() }),
             knob("Exposure", R.drawable.ic_exposure, -4f, 2f, f.exposure, 0.1f, ::signed) { copy(film = film.copy(exposure = it)) },

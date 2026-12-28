@@ -50,7 +50,7 @@ fun Activity.showPresets(sample: Bitmap, current: Int, open: () -> Unit, pick: (
         strip.smoothScrollTo(i * dp(68), 0)
     }
     fun go(i: Int) {
-        mark(i.coerceIn(0, Film.stocks.size - 1))
+        mark(i.coerceIn(0, Film.choices.size - 1))
         pager.smoothScrollTo(index * step, 0)
     }
     pager.setOnTouchListener { _, e ->
@@ -66,7 +66,7 @@ fun Activity.showPresets(sample: Bitmap, current: Int, open: () -> Unit, pick: (
 
     val pictures = ArrayList<ImageView>()
     val colours = ArrayList<View>()
-    Film.stocks.forEachIndexed { i, stock ->
+    Film.choices.forEachIndexed { i, stock ->
         val picture = ImageView(this).apply {
             scaleType = ImageView.ScaleType.CENTER_CROP
             background = rounded(Color.rgb(222, 222, 222), 4)
@@ -80,7 +80,7 @@ fun Activity.showPresets(sample: Bitmap, current: Int, open: () -> Unit, pick: (
             addView(picture, LinearLayout.LayoutParams(MATCH_PARENT, 0, 1f))
             addView(label(stock.name, 30f, Ui.INK).apply { typeface = serif(); maxLines = 1; setPadding(0, dp(20), 0, 0) })
             addView(label(stock.descriptor, 14f, Ui.INK).apply { maxLines = 2; setPadding(0, dp(8), 0, 0) })
-            addView(label(String.format("%02d / %02d", i + 1, Film.stocks.size), 12f, Color.DKGRAY).apply {
+            addView(label(String.format("%02d / %02d", i + 1, Film.choices.size), 12f, Color.DKGRAY).apply {
                 typeface = mono()
                 setPadding(0, dp(16), 0, 0)
             })
@@ -132,12 +132,12 @@ fun Activity.showPresets(sample: Bitmap, current: Int, open: () -> Unit, pick: (
     val worker = Executors.newSingleThreadExecutor()
     val small = ThumbnailUtils.extractThumbnail(sample, 300, 400)
     worker.execute {
-        for (stock in Film.stocks) {
+        for ((at, stock) in Film.choices.withIndex()) {
             val look = runCatching { Film.develop(small, stock, FilmSettings(grain = 0f)).bitmap }.getOrNull() ?: continue
             val colour = Bitmap.createScaledBitmap(look, 1, 1, true).getPixel(0, 0)
             runOnUiThread {
-                pictures[stock.index].setImageBitmap(look)
-                colours[stock.index].setBackgroundColor(colour)
+                pictures[at].setImageBitmap(look)
+                colours[at].setBackgroundColor(colour)
             }
         }
     }

@@ -35,6 +35,11 @@ object Lab {
             var shot: Shot? = null
             try {
                 val stamp = Photos.stamp()
+                if (stock.index < 0) {
+                    // Original: the camera's own file, at full size and never re-encoded.
+                    val uri = Photos.saveJpeg(app, jpeg, Photos.newName(stock.id, stamp))
+                    shot = Shot(uri, uri, stock, ThumbnailUtils.extractThumbnail(Photos.decode(jpeg, 960), 480, 480))
+                } else {
                 val original = Photos.saveOriginal(app, jpeg, Photos.newName("original", stamp))
                 val source = Photos.decode(jpeg, longSide)
                 // The camera has already metered the shot, so the result matches the viewfinder.
@@ -46,6 +51,7 @@ object Lab {
                 }
                 val uri = Photos.save(app, result, Photos.newName(stock.id, stamp))
                 shot = Shot(original, uri, stock, ThumbnailUtils.extractThumbnail(result, 480, 480))
+                }
             } catch (e: OutOfMemoryError) {
                 error = "Not enough memory. Try a smaller size."
             } catch (e: Exception) {

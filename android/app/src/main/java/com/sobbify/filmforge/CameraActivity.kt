@@ -11,6 +11,7 @@ import android.graphics.Paint
 import android.graphics.SurfaceTexture
 import android.media.MediaActionSound
 import android.net.Uri
+import android.os.Build
 import android.os.Bundle
 import android.os.Handler
 import android.os.Looper
@@ -119,7 +120,7 @@ class CameraActivity : Activity() {
     }
     private var askedPermission = false
 
-    private val stock get() = Film.stocks[stockIndex]
+    private val stock get() = Film.choices[stockIndex]
 
     private val orientationListener by lazy {
         object : OrientationEventListener(this) {
@@ -131,7 +132,7 @@ class CameraActivity : Activity() {
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
-        stockIndex = Film.stocks.indexOfFirst { it.id == prefs.getString("stock", "portra") }.coerceAtLeast(0)
+        stockIndex = Film.choices.indexOfFirst { it.id == prefs.getString("stock", "portra") }.coerceAtLeast(0)
         exportSize = prefs.getInt("size", 2048)
         videoRate = prefs.getInt("fps", 24)
         fx.indices.forEach { fx[it] = prefs.getBoolean("fx$it", true) }
@@ -321,7 +322,7 @@ class CameraActivity : Activity() {
 
         // Film stocks sit where a camera keeps its modes.
         val names = LinearLayout(this).apply { gravity = Gravity.CENTER_VERTICAL }
-        Film.stocks.forEachIndexed { i, film ->
+        Film.choices.forEachIndexed { i, film ->
             val name = label(film.name, 15f).apply {
                 gravity = Gravity.CENTER
                 setPadding(dp(13), 0, dp(13), 0)
@@ -386,7 +387,7 @@ class CameraActivity : Activity() {
             cell(flip, dp(54), 1.6f)
         }
         val handle = icon(R.drawable.ic_up, "All films") {
-            if (!recording) showPresets(Lab.latest?.thumbnail ?: sampleScene(), stockIndex, { openEditor(null) }) { selectStock(it.index) }
+            if (!recording) showPresets(Lab.latest?.thumbnail ?: sampleScene(), stockIndex, { openEditor(null) }) { selectStock(Film.choices.indexOf(it)) }
         }.apply { background = ripple(rounded(Color.BLACK, 12, Ui.RAISED)) }
 
         val screen = LinearLayout(this).apply {
@@ -417,12 +418,17 @@ class CameraActivity : Activity() {
         videoTiles.visibility = if (video) View.VISIBLE else View.GONE
         timerButton.visibility = if (video) View.INVISIBLE else View.VISIBLE
         showShutter()
-        if (video && resumed && checkSelfPermission(Manifest.permission.RECORD_AUDIO) != PackageManager.PERMISSION_GRANTED &&
-            !prefs.getBoolean("askedSound", false)
-        ) {
-            prefs.edit().putBoolean("askedSound", true).apply()
-            requestPermissions(arrayOf(Manifest.permission.RECORD_AUDIO), 2)
-        }
+        if (video && resumed) askForVideo()
+    }
+
+    /** Sound and progress notifications, asked for once. Video works without either. */
+    private fun askForVideo() {
+        if (prefs.getBoolean("askedVideo", false)) return
+        val wanted = mutableListOf(Manifest.permission.RECORD_AUDIO)
+        if (Build.VERSION.SDK_INT >= 33) wanted.add(Manifest.permission.POST_NOTIFICATIONS)
+        val missing = wanted.filter { checkSelfPermission(it) != PackageManager.PERMISSION_GRANTED }
+        prefs.edit().putBoolean("askedVideo", true).apply()
+        if (missing.isNotEmpty()) requestPermissions(missing.toTypedArray(), 2)
     }
 
     /** White for photos, a red dot for video, a red square while recording. */
@@ -480,16 +486,19 @@ class CameraActivity : Activity() {
     /** Puts the untouched clip in the phone's videos first, so it survives whatever happens next. */
     private fun keepClip(file: java.io.File, chosen: Stock, wanted: VideoLook) {
         val app = applicationContext
+        // Original keeps the clip as the camera recorded it, so there is nothing to develop.
+        val untouched = chosen.index < 0
         Thread {
             val saved = runCatching {
-                VideoFrames.publish(app, file, "filmforge_${Photos.stamp()}_original.mp4", "FilmForge/Originals")
+                VideoFrames.publish(app, file, "filmforge_${Photos.stamp()}_${if (untouched) chosen.id else "original"}.mp4",
+                    if (untouched) "FilmForge" else "FilmForge/Originals")
             }.getOrNull()
             main.post {
                 if (saved == null) {
                     Toast.makeText(app, "Could not save the clip. Is the storage full?", Toast.LENGTH_LONG).show()
                 } else {
                     file.delete()
-                    VideoLab.develop(app, saved, chosen, wanted)
+                    if (untouched) showLatest() else VideoLab.develop(app, saved, chosen, wanted)
                 }
             }
         }.start()
@@ -505,7 +514,8 @@ class CameraActivity : Activity() {
     override fun onActivityResult(requestCode: Int, resultCode: Int, data: Intent?) {
         val uri = data?.data
         if (requestCode == PICK_VIDEO && resultCode == RESULT_OK && uri != null) {
-            VideoLab.develop(this, uri, stock, look)
+            if (stock.index < 0) toast("Pick a film first, then import the video")
+            else VideoLab.develop(this, uri, stock, look)
         }
     }
 
@@ -605,7 +615,7 @@ class CameraActivity : Activity() {
                     val dx = event.x - downX
                     if (event.actionMasked == MotionEvent.ACTION_UP && !pinched &&
                         abs(dx) > dp(60) && abs(dx) > 2 * abs(event.y - downY)) {
-                        selectStock((stockIndex + if (dx < 0) 1 else -1).coerceIn(0, Film.stocks.size - 1))
+                        selectStock((stockIndex + if (dx < 0) 1 else -1).coerceIn(0, Film.choices.size - 1))
                     }
                     val tap = event.actionMasked == MotionEvent.ACTION_UP && !pinched &&
                         event.eventTime - event.downTime < 350 &&
@@ -636,6 +646,7 @@ class CameraActivity : Activity() {
     /** Builds the stock's viewfinder table once, then shows it. */
     private fun applyLook() {
         val wanted = stock
+        if (wanted.index < 0) return preview.setLook(null, 0f)
         val cached = lutCache[wanted.index]
         if (cached != null) {
             preview.setLook(cached, wanted.vignette)
@@ -645,7 +656,7 @@ class CameraActivity : Activity() {
             val table = Film.previewLut(wanted.index, Film.LUT_SIZE, wanted.autoWhiteBalance)
             main.post {
                 lutCache[wanted.index] = table
-                if (stockIndex == wanted.index) preview.setLook(table, wanted.vignette)
+                if (stock == wanted) preview.setLook(table, wanted.vignette)
             }
         }
     }
@@ -792,6 +803,7 @@ class CameraActivity : Activity() {
         orientationListener.enable()
         Lab.onChange = ::showLab
         VideoLab.onChange = ::showVideoLab
+        if (videoMode && hasPermission()) askForVideo()
         showVideoLab()
         showLab(null)
         notice.visibility = if (hasPermission()) View.GONE else View.VISIBLE

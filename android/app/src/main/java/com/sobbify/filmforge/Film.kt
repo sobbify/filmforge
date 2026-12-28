@@ -63,13 +63,24 @@ object Film {
         }
     }
 
+    /** No film at all: the picture as the camera took it. */
+    val ORIGINAL = Stock(-1, "none", "Original", "No film, just the camera", false, 0f)
+
+    /** Everything that can be picked: the original first, then the films. */
+    val choices: List<Stock> by lazy { listOf(ORIGINAL) + stocks }
+
     fun develop(source: Bitmap, stock: Stock, settings: FilmSettings): Developed {
+        if (stock.index < 0) return Developed(source.copy(Bitmap.Config.ARGB_8888, false), stock, settings, 0f)
         val out = Bitmap.createBitmap(source.width, source.height, Bitmap.Config.ARGB_8888)
         val used = develop(source, out, stock.index, settings.toArray())
         return Developed(out, stock, settings, used)
     }
 
     fun finish(developed: Developed, finishing: Finishing): Bitmap {
+        // Without a film there is no cast to balance. The other adjustments are the same for any stock.
+        if (developed.stock.index < 0 && finishing.autoWhiteBalance) {
+            return finish(developed, finishing.copy(autoWhiteBalance = false))
+        }
         if (finishing.autoWhiteBalance && finishing.wbStrength < 1f) {
             val full = finish(developed, finishing.copy(wbStrength = 1f))
             val none = finish(developed, finishing.copy(autoWhiteBalance = false))
@@ -80,7 +91,7 @@ object Film {
         }
         val source = developed.bitmap
         val out = Bitmap.createBitmap(source.width, source.height, Bitmap.Config.ARGB_8888)
-        finish(source, out, developed.stock.index, developed.settings.toArray(), developed.usedExposure, finishing.toArray())
+        finish(source, out, developed.stock.index.coerceAtLeast(0), developed.settings.toArray(), developed.usedExposure, finishing.toArray())
         return out
     }
 

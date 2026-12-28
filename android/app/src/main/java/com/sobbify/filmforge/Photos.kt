@@ -110,6 +110,8 @@ object Photos {
         check(bitmap.compress(Bitmap.CompressFormat.JPEG, 95, it)) { "Could not encode the picture" }
     }
 
+    fun saveJpeg(context: Context, jpeg: ByteArray, name: String): Uri = insert(context, name, ALBUM) { it.write(jpeg) }
+
     /** Keeps the camera's own JPEG, so a shot can be developed again later. */
     fun saveOriginal(context: Context, jpeg: ByteArray, name: String): Uri =
         insert(context, name, "$ALBUM/Originals") { it.write(jpeg) }
