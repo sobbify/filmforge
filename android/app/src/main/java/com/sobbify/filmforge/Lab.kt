@@ -45,7 +45,7 @@ object Lab {
                     developed.bitmap
                 }
                 val uri = Photos.save(app, result, Photos.newName(stock.id, stamp))
-                shot = Shot(original, uri, stock, ThumbnailUtils.extractThumbnail(result, 200, 200))
+                shot = Shot(original, uri, stock, ThumbnailUtils.extractThumbnail(result, 480, 480))
             } catch (e: OutOfMemoryError) {
                 error = "Not enough memory. Try a smaller size."
             } catch (e: Exception) {

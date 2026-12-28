@@ -19,7 +19,7 @@ object Ui {
     val BACKGROUND = Color.rgb(0, 0, 0)
     val TEXT = Color.rgb(255, 255, 255)
     val MUTED = Color.rgb(140, 140, 140)
-    val ACCENT = Color.rgb(215, 25, 33)
+    val ACCENT = Color.rgb(229, 57, 53)
 
     fun Context.dp(value: Int) = (value * resources.displayMetrics.density).roundToInt()
 
@@ -27,7 +27,7 @@ object Ui {
         this.text = text
         textSize = size
         setTextColor(color)
-        typeface = Typeface.MONOSPACE
+        typeface = Typeface.SANS_SERIF
     }
 
     fun Context.chip(text: String, onClick: (TextView) -> Unit) = label(text).apply {
@@ -55,7 +55,8 @@ object Ui {
         val context = context
         background = GradientDrawable().apply {
             cornerRadius = context.dp(22).toFloat()
-            setColor(if (selected) ACCENT else Color.rgb(27, 27, 27))
+            setColor(Color.rgb(if (selected) 36 else 23, if (selected) 36 else 23, if (selected) 36 else 23))
+            if (selected) setStroke(context.dp(1), Color.WHITE)
         }
         setTextColor(TEXT)
         compoundDrawableTintList = android.content.res.ColorStateList.valueOf(currentTextColor)

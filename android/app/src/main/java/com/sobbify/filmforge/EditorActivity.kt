@@ -60,6 +60,17 @@ class EditorActivity : Activity() {
     private lateinit var edit: Edit
     private var aspect: Float? = null
     private var tab = Tab.FILM
+    private var tool = ""
+    private val history = ArrayList<Edit>()
+    private var at = -1
+    // Remembers an edit once the sliders have been still for a moment.
+    private val remember = Runnable {
+        if (at < 0 || history[at] != edit) {
+            while (history.size > at + 1) history.removeAt(history.size - 1)
+            history.add(edit)
+            at = history.size - 1
+        }
+    }
 
     private var before: Bitmap? = null
     private var after: Bitmap? = null
@@ -122,24 +133,28 @@ class EditorActivity : Activity() {
             addView(cropView, FrameLayout.LayoutParams(MATCH_PARENT, MATCH_PARENT))
             addView(spinner, FrameLayout.LayoutParams(dp(40), dp(40), Gravity.TOP or Gravity.END))
         }
-        val top = row(
-            icon(R.drawable.ic_back, "Back") { finish() },
-            icon(R.drawable.ic_open, "Import a photo") { pick() },
-            icon(R.drawable.ic_save, "Save") { chooseSize(share = false) },
-            icon(R.drawable.ic_share, "Share") { chooseSize(share = true) },
-            icon(R.drawable.ic_stack, "Save in several stocks") { chooseStocks() },
-        )
+        val top = LinearLayout(this).apply {
+            gravity = Gravity.CENTER_VERTICAL
+            setPadding(dp(12), dp(8), dp(12), dp(8))
+            fun gapView() = addView(View(context), LinearLayout.LayoutParams(0, 1, 1f))
+            addView(chip("Cancel") { finish() })
+            gapView()
+            addView(icon(R.drawable.ic_undo, "Undo") { step(-1) })
+            addView(icon(R.drawable.ic_redo, "Redo") { step(1) })
+            gapView()
+            addView(chip("Save") { saveMenu() })
+        }
         val tabs = row(*Tab.entries.map { t ->
             icon(t.icon, t.name.lowercase()) { showTab(t) }.also { tabChips[t] = it }
-        }.toTypedArray())
+        }.toTypedArray()).apply { gravity = Gravity.CENTER }
         panel = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
 
         val screen = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
-            addView(strip(top))
+            addView(top)
             addView(stage, LinearLayout.LayoutParams(MATCH_PARENT, 0, 1f))
-            addView(strip(tabs))
-            addView(ScrollView(context).apply { addView(panel) }, LinearLayout.LayoutParams(MATCH_PARENT, dp(230)))
+            addView(ScrollView(context).apply { addView(panel) }, LinearLayout.LayoutParams(MATCH_PARENT, dp(210)))
+            addView(tabs)
         }
         setContentInsideBars(screen)
         showTab(Tab.FILM)
@@ -169,71 +184,70 @@ class EditorActivity : Activity() {
     private fun signed(v: Float) = String.format("%+.1f", v)
     private fun whole(v: Float) = String.format("%+d", v.toInt())
 
-    private fun prepPanel() {
-        fun prep(name: String, value: Float, set: Prep.(Float) -> Prep) {
-            panel.addView(slider(name, -1f, 1f, value, 0.05f, ::signed) { change(edit.copy(prep = edit.prep.set(it))) })
+    /** A row of named tools; the chosen one shows its single control underneath. */
+    private fun tools(entries: List<Pair<String, () -> View?>>) {
+        if (entries.none { it.first == tool }) tool = entries.first().first
+        val chips = entries.map { (name, control) ->
+            chip(name) {
+                tool = name
+                showTab(tab)
+            }.apply { setSelectedLook(name == tool) }
         }
-        val auto = chip("Auto WB before film") {
-            change(edit.copy(prep = edit.prep.copy(autoWb = !edit.prep.autoWb)))
-            it.setSelectedLook(edit.prep.autoWb)
-        }.apply { setSelectedLook(edit.prep.autoWb) }
-        panel.addView(row(auto))
-        prep("Warmth", edit.prep.warmth) { copy(warmth = it) }
-        prep("Shadows", edit.prep.shadows) { copy(shadows = it) }
-        prep("Highlights", edit.prep.highlights) { copy(highlights = it) }
-        panel.addView(row(chip("Reset") { change(edit.copy(prep = Prep())); showTab(Tab.PREP) }))
+        panel.addView(strip(row(*chips.toTypedArray())))
+        entries.first { it.first == tool }.second()?.let { panel.addView(it) }
+    }
+
+    private fun knob(name: String, min: Float, max: Float, value: Float, step: Float, format: (Float) -> String,
+                     next: Edit.(Float) -> Edit): Pair<String, () -> View?> =
+        name to { slider(name, min, max, value, step, format) { change(edit.next(it)) } }
+
+    private fun toggle(name: String, on: Boolean, next: Edit): Pair<String, () -> View?> = name to {
+        chip(if (on) "$name: on" else "$name: off") { change(next); showTab(tab) }.apply { setSelectedLook(on) }
+    }
+
+    private fun prepPanel() {
+        val p = edit.prep
+        tools(listOf(
+            knob("Warmth", -1f, 1f, p.warmth, 0.05f, ::signed) { copy(prep = prep.copy(warmth = it)) },
+            knob("Shadows", -1f, 1f, p.shadows, 0.05f, ::signed) { copy(prep = prep.copy(shadows = it)) },
+            knob("Highlights", -1f, 1f, p.highlights, 0.05f, ::signed) { copy(prep = prep.copy(highlights = it)) },
+            toggle("Auto WB", p.autoWb, edit.copy(prep = p.copy(autoWb = !p.autoWb))),
+        ))
     }
 
     private fun filmPanel() {
-        panel.addView(StockDial(this, before, edit.stock.index) { s ->
-            if (s.index != edit.stock.index) {
-                change(edit.copy(stock = s, finishing = edit.finishing.copy(autoWhiteBalance = s.autoWhiteBalance)))
+        val f = edit.film
+        panel.addView(chip(edit.stock.name) {
+            before?.let { sample ->
+                showPresets(sample, edit.stock.index) { s ->
+                    change(edit.copy(stock = s, finishing = edit.finishing.copy(autoWhiteBalance = s.autoWhiteBalance)))
+                    showTab(Tab.FILM)
+                }
             }
         })
-        val auto = chip("Auto exposure") {
-            change(edit.copy(film = edit.film.copy(autoExposure = !edit.film.autoExposure)))
-            it.setSelectedLook(edit.film.autoExposure)
-        }.apply { setSelectedLook(edit.film.autoExposure) }
-        panel.addView(strip(row(auto)))
-
-        fun film(name: String, min: Float, max: Float, value: Float, step: Float, format: (Float) -> String,
-                 set: FilmSettings.(Float) -> FilmSettings) {
-            panel.addView(slider(name, min, max, value, step, format) { change(edit.copy(film = edit.film.set(it))) })
-        }
-        val f = edit.film
-        film("Exposure", -4f, 2f, f.exposure, 0.1f, ::signed) { copy(exposure = it) }
-        film("Develop", -1f, 1f, f.development, 0.1f, ::signed) { copy(development = it) }
-        film("Film WB", -1f, 1f, f.temperature, 0.05f, ::signed) { copy(temperature = it) }
-        film("Grain", 0f, 3f, f.grain, 0.05f, ::percent) { copy(grain = it) }
-        film("Clumping", 0f, 2f, f.clump, 0.05f, ::percent) { copy(clump = it) }
-        film("Halation", 0f, 2f, f.halation, 0.05f, ::percent) { copy(halation = it) }
-        film("Lens", 0f, 1f, f.lens, 0.05f, ::percent) { copy(lens = it) }
+        tools(listOf(
+            knob("Exposure", -4f, 2f, f.exposure, 0.1f, ::signed) { copy(film = film.copy(exposure = it)) },
+            toggle("Auto exposure", f.autoExposure, edit.copy(film = f.copy(autoExposure = !f.autoExposure))),
+            knob("Develop", -1f, 1f, f.development, 0.1f, ::signed) { copy(film = film.copy(development = it)) },
+            knob("Film WB", -1f, 1f, f.temperature, 0.05f, ::signed) { copy(film = film.copy(temperature = it)) },
+            knob("Grain", 0f, 3f, f.grain, 0.05f, ::percent) { copy(film = film.copy(grain = it)) },
+            knob("Clumping", 0f, 2f, f.clump, 0.05f, ::percent) { copy(film = film.copy(clump = it)) },
+            knob("Halation", 0f, 2f, f.halation, 0.05f, ::percent) { copy(film = film.copy(halation = it)) },
+            knob("Lens", 0f, 1f, f.lens, 0.05f, ::percent) { copy(film = film.copy(lens = it)) },
+        ))
     }
 
     private fun adjustPanel() {
-        val auto = chip("Auto white balance") {
-            change(edit.copy(finishing = edit.finishing.copy(autoWhiteBalance = !edit.finishing.autoWhiteBalance)))
-            it.setSelectedLook(edit.finishing.autoWhiteBalance)
-        }.apply { setSelectedLook(edit.finishing.autoWhiteBalance) }
-        val reset = chip("Reset") {
-            change(edit.copy(finishing = Finishing(autoWhiteBalance = edit.stock.autoWhiteBalance)))
-            showTab(Tab.ADJUST)
-        }
-        panel.addView(strip(row(auto, reset)))
-
-        fun adjust(name: String, min: Float, max: Float, value: Float, step: Float, format: (Float) -> String,
-                   set: Finishing.(Float) -> Finishing) {
-            panel.addView(slider(name, min, max, value, step, format) {
-                change(edit.copy(finishing = edit.finishing.set(it)))
-            })
-        }
         val a = edit.finishing
-        adjust("Auto WB strength", 0f, 1f, a.wbStrength, 0.05f, ::percent) { copy(wbStrength = it) }
-        adjust("Exposure", -2f, 2f, a.exposure, 0.1f, ::signed) { copy(exposure = it) }
-        adjust("Warmth", -100f, 100f, a.temperature, 1f, ::whole) { copy(temperature = it) }
-        adjust("Tint", -100f, 100f, a.tint, 1f, ::whole) { copy(tint = it) }
-        adjust("Contrast", -100f, 100f, a.contrast, 1f, ::whole) { copy(contrast = it) }
-        adjust("Saturation", -100f, 100f, a.saturation, 1f, ::whole) { copy(saturation = it) }
+        tools(listOf(
+            knob("Exposure", -2f, 2f, a.exposure, 0.1f, ::signed) { copy(finishing = finishing.copy(exposure = it)) },
+            knob("Contrast", -100f, 100f, a.contrast, 1f, ::whole) { copy(finishing = finishing.copy(contrast = it)) },
+            knob("Saturation", -100f, 100f, a.saturation, 1f, ::whole) { copy(finishing = finishing.copy(saturation = it)) },
+            knob("Warmth", -100f, 100f, a.temperature, 1f, ::whole) { copy(finishing = finishing.copy(temperature = it)) },
+            knob("Tint", -100f, 100f, a.tint, 1f, ::whole) { copy(finishing = finishing.copy(tint = it)) },
+            toggle("Auto WB", a.autoWhiteBalance, edit.copy(finishing = a.copy(autoWhiteBalance = !a.autoWhiteBalance))),
+            knob("WB strength", 0f, 1f, a.wbStrength, 0.05f, ::percent) { copy(finishing = finishing.copy(wbStrength = it)) },
+        ))
     }
 
     private fun cropPanel() {
@@ -241,23 +255,51 @@ class EditorActivity : Activity() {
             "Free" to null, "Original" to 0f, "1:1" to 1f, "4:5" to 4f / 5, "5:4" to 5f / 4,
             "3:4" to 3f / 4, "4:3" to 4f / 3, "9:16" to 9f / 16, "16:9" to 16f / 9,
         )
-        panel.addView(strip(row(*shapes.map { (name, ratio) -> chip(name) { setShape(ratio) } }.toTypedArray())))
-        panel.addView(slider("Straighten", -45f, 45f, edit.geometry.straighten, 0.5f, ::signed) {
-            change(edit.copy(geometry = edit.geometry.copy(straighten = it)))
-            showCropSource()
-        })
         panel.addView(strip(row(
-            chip("Rotate") {
+            chip("Flip") { reshape(edit.geometry.copy(mirrored = !edit.geometry.mirrored, crop = Crop())) },
+            chip("90°") {
                 // Turning after a mirror runs the other way round.
-                val step = if (edit.geometry.mirrored) 3 else 1
-                reshape(edit.geometry.copy(quarterTurns = (edit.geometry.quarterTurns + step) % 4, crop = Crop()))
+                val turn = if (edit.geometry.mirrored) 3 else 1
+                reshape(edit.geometry.copy(quarterTurns = (edit.geometry.quarterTurns + turn) % 4, crop = Crop()))
             },
-            chip("Mirror") { reshape(edit.geometry.copy(mirrored = !edit.geometry.mirrored, crop = Crop())) },
+            chip("Ratio") {
+                AlertDialog.Builder(this)
+                    .setItems(shapes.map { it.first }.toTypedArray()) { _, i -> setShape(shapes[i].second) }
+                    .show()
+            },
             chip("Reset") {
                 reshape(Geometry())
                 showTab(Tab.CROP)
             },
         )))
+        panel.addView(slider("Straighten", -45f, 45f, edit.geometry.straighten, 0.5f, ::signed) {
+            change(edit.copy(geometry = edit.geometry.copy(straighten = it)))
+            showCropSource()
+        })
+    }
+
+    private fun step(by: Int) {
+        main.removeCallbacks(remember)
+        remember.run()
+        val next = at + by
+        if (next !in history.indices) return
+        at = next
+        edit = history[at]
+        requested = edit
+        render()
+        showTab(tab)
+    }
+
+    private fun saveMenu() {
+        AlertDialog.Builder(this)
+            .setItems(arrayOf("Save", "Share", "Save in several stocks", "Open another photo")) { _, which ->
+                when (which) {
+                    0 -> chooseSize(share = false)
+                    1 -> chooseSize(share = true)
+                    2 -> chooseStocks()
+                    else -> pick()
+                }
+            }.show()
     }
 
     private fun reshape(geometry: Geometry) {
@@ -304,6 +346,8 @@ class EditorActivity : Activity() {
     private fun load(uri: Uri) {
         sourceUri = uri
         aspect = null
+        history.clear()
+        at = -1
         busy(true)
         worker.execute {
             try {
@@ -329,6 +373,8 @@ class EditorActivity : Activity() {
 
     private fun change(next: Edit) {
         edit = next
+        main.removeCallbacks(remember)
+        main.postDelayed(remember, 400)
         requested = next
         render()
     }

@@ -61,7 +61,9 @@ class CameraActivity : Activity() {
     private lateinit var zoomReading: TextView
     private lateinit var thumbnail: ImageView
     private lateinit var shutter: View
-    private lateinit var dial: StockDial
+    private lateinit var stockButton: TextView
+    private lateinit var toastPill: TextView
+    private val hidePill = Runnable { toastPill.visibility = View.GONE }
 
     private var texture: SurfaceTexture? = null
     private var resumed = false
@@ -123,15 +125,23 @@ class CameraActivity : Activity() {
         }
         attachGestures(overlay)
 
+        toastPill = label("", 14f, Color.BLACK).apply {
+            background = android.graphics.drawable.GradientDrawable().apply { cornerRadius = dp(8).toFloat(); setColor(Color.rgb(242, 242, 242)) }
+            setPadding(dp(14), dp(8), dp(14), dp(8))
+            visibility = View.GONE
+        }
+        frame.addView(toastPill, FrameLayout.LayoutParams(WRAP_CONTENT, WRAP_CONTENT, Gravity.TOP or Gravity.CENTER_HORIZONTAL).apply { topMargin = dp(20) })
         flashButton = icon(R.drawable.ic_flash_off, "Flash off") { cycleFlash() }
         val timer = icon(R.drawable.ic_timer, "Timer") {
             timerSeconds = when (timerSeconds) { 0 -> 3; 3 -> 10; else -> 0 }
             it.text = if (timerSeconds == 0) "" else " ${timerSeconds}s"
+            announce(if (timerSeconds == 0) "TIMER OFF" else "TIMER ${timerSeconds}s")
         }
         val grid = icon(R.drawable.ic_grid, "Grid") {
             overlay.grid = (overlay.grid + 1) % ViewfinderOverlay.GRIDS.size
             it.contentDescription = ViewfinderOverlay.GRIDS[overlay.grid]
             it.setSelectedLook(overlay.grid != 0)
+            announce(if (overlay.grid == 0) "GRID OFF" else ViewfinderOverlay.GRIDS[overlay.grid].uppercase())
         }
         val size = chip("${exportSize}px") {
             exportSize = when (exportSize) { 2048 -> 3072; 3072 -> 4096; else -> 2048 }
@@ -139,18 +149,11 @@ class CameraActivity : Activity() {
             it.text = "${exportSize}px"
         }
 
-        dial = StockDial(this, null, stockIndex) { selectStock(it.index) }
-        exposureHolder = FrameLayout(this)
-        zoomReading = label("1.0x", 12f, Ui.MUTED).apply {
-            gravity = Gravity.CENTER
-            setPadding(0, dp(8), 0, dp(8))
-            setOnClickListener {
-                zoom = (if (zoom < 2f) 2f else if (zoom < 4f) 4f else 1f).coerceAtMost(camera.maxZoom)
-                camera.setZoom(zoom)
-                text = String.format("%.1fx", zoom)
-            }
+        stockButton = chip(stock.name) {
+            showPresets(Lab.latest?.thumbnail ?: sampleScene(), stockIndex) { selectStock(it.index) }
         }
-
+        exposureHolder = FrameLayout(this)
+        zoomReading = chip("1.0×") { setZoomTo(1f) }
         thumbnail = ImageView(this).apply {
             scaleType = ImageView.ScaleType.CENTER_CROP
             setBackgroundColor(Color.rgb(38, 36, 33))
@@ -161,7 +164,6 @@ class CameraActivity : Activity() {
             background = android.graphics.drawable.GradientDrawable().apply {
                 shape = android.graphics.drawable.GradientDrawable.OVAL
                 setColor(Ui.TEXT)
-                setStroke(dp(5), Ui.ACCENT)
             }
             contentDescription = "Take photo"
             setOnClickListener { shoot() }
@@ -179,16 +181,51 @@ class CameraActivity : Activity() {
             cell(icon(R.drawable.ic_flip, "Switch camera") { flip() }, dp(52))
         }
 
+        // Less-used settings stay folded away until asked for.
+        val sheet = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            visibility = View.GONE
+            setPadding(dp(12), dp(12), dp(12), dp(12))
+            background = android.graphics.drawable.GradientDrawable().apply { cornerRadius = dp(24).toFloat(); setColor(Color.argb(230, 23, 23, 23)) }
+            addView(row(grid, size))
+            addView(exposureHolder)
+        }
+        frame.addView(sheet, FrameLayout.LayoutParams(MATCH_PARENT, WRAP_CONTENT, Gravity.BOTTOM))
+        val more = icon(R.drawable.ic_more, "Quick settings") {
+            sheet.visibility = if (sheet.visibility == View.VISIBLE) View.GONE else View.VISIBLE
+            it.rotation = if (sheet.visibility == View.VISIBLE) 180f else 0f
+        }
+        val zooms = row(zoomReading, chip("2") { setZoomTo(2f) }).apply { gravity = Gravity.CENTER }
+        val top = LinearLayout(this).apply {
+            gravity = Gravity.CENTER_VERTICAL
+            setPadding(dp(8), dp(8), dp(8), dp(8))
+            addView(flashButton)
+            addView(timer)
+            addView(View(context), LinearLayout.LayoutParams(0, 1, 1f))
+            addView(more)
+        }
         val screen = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
-            addView(strip(row(flashButton, timer, grid, size)))
+            addView(top)
             addView(frame, LinearLayout.LayoutParams(MATCH_PARENT, 0, 1f))
-            addView(zoomReading)
-            addView(exposureHolder)
-            addView(dial)
+            addView(zooms)
             addView(controls)
+            addView(LinearLayout(context).apply { gravity = Gravity.CENTER; addView(stockButton) })
         }
         setContentInsideBars(screen)
+    }
+
+    private fun setZoomTo(value: Float) {
+        zoom = value.coerceIn(1f, camera.maxZoom)
+        camera.setZoom(zoom)
+        zoomReading.text = String.format("%.1f×", zoom)
+    }
+
+    private fun announce(message: String) {
+        toastPill.text = message
+        toastPill.visibility = View.VISIBLE
+        main.removeCallbacks(hidePill)
+        main.postDelayed(hidePill, 1100)
     }
 
     @SuppressLint("ClickableViewAccessibility")
@@ -225,7 +262,7 @@ class CameraActivity : Activity() {
                     val dx = event.x - downX
                     if (event.actionMasked == MotionEvent.ACTION_UP && !pinched &&
                         abs(dx) > dp(60) && abs(dx) > 2 * abs(event.y - downY)) {
-                        dial.select(stockIndex + if (dx < 0) 1 else -1)
+                        selectStock((stockIndex + if (dx < 0) 1 else -1).coerceIn(0, Film.stocks.size - 1))
                     }
                     val tap = event.actionMasked == MotionEvent.ACTION_UP && !pinched &&
                         event.eventTime - event.downTime < 350 &&
@@ -243,6 +280,8 @@ class CameraActivity : Activity() {
     private fun selectStock(index: Int) {
         stockIndex = index
         prefs.edit().putString("stock", stock.id).apply()
+        stockButton.text = stock.name
+        announce(stock.name.uppercase())
         applyLook()
     }
 
@@ -312,6 +351,7 @@ class CameraActivity : Activity() {
         })
         flashButton.contentDescription = "Flash " + flash.name.lowercase()
         camera.setFlash(flash)
+        announce("FLASH " + flash.name)
     }
 
     private fun flip() {
