@@ -116,7 +116,7 @@ class CameraActivity : Activity() {
         }
         val frame = ThreeByFour(this).apply {
             addView(preview)
-            addView(overlay)
+            addView(this@CameraActivity.overlay)
             addView(countdown)
             addView(notice)
         }
