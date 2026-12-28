@@ -37,7 +37,8 @@ class GalleryActivity : Activity() {
         val base = MediaStore.Images.Media.EXTERNAL_CONTENT_URI
         val found = ArrayList<Uri>()
         contentResolver.query(base, arrayOf(MediaStore.Images.Media._ID),
-            "${MediaStore.Images.Media.RELATIVE_PATH} LIKE ?", arrayOf("Pictures/FilmForge%"),
+            "${MediaStore.Images.Media.RELATIVE_PATH} LIKE ? AND ${MediaStore.Images.Media.RELATIVE_PATH} NOT LIKE ?",
+            arrayOf("Pictures/FilmForge%", "%Originals%"), // only finished pictures
             "${MediaStore.Images.Media.DATE_ADDED} DESC")?.use {
             while (it.moveToNext()) found.add(ContentUris.withAppendedId(base, it.getLong(0)))
         }

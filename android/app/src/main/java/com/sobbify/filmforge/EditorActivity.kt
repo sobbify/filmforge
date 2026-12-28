@@ -72,8 +72,20 @@ class EditorActivity : Activity() {
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
-        val fromCamera = intent.getBooleanExtra(EXTRA_FROM_CAMERA, false)
-        val stock = Film.stocks.firstOrNull { it.id == intent.getStringExtra(EXTRA_STOCK) }
+        var fromCamera = intent.getBooleanExtra(EXTRA_FROM_CAMERA, false)
+        var opened = incomingUri()
+        // Our own pictures carry their stock in the name. Edit the untouched original when there
+        // is one, so the film is not applied twice.
+        val name = opened?.let { Photos.name(this, it) }?.takeIf { it.startsWith("filmforge_") }
+        val made = name?.let { n -> Film.stocks.firstOrNull { n.endsWith("_${it.id}.jpg") } }
+        if (name != null && made != null) {
+            Photos.find(this, name.removeSuffix("_${made.id}.jpg") + "_original.jpg")?.let {
+                opened = it
+                fromCamera = true
+            }
+        }
+        val stock = made
+            ?: Film.stocks.firstOrNull { it.id == intent.getStringExtra(EXTRA_STOCK) }
             ?: Film.stocks.first { it.id == "portra" }
         edit = Edit(
             Geometry(), stock,
@@ -81,7 +93,7 @@ class EditorActivity : Activity() {
             Finishing(autoWhiteBalance = stock.autoWhiteBalance),
         )
         buildScreen()
-        val incoming = savedInstanceState?.getString(STATE_URI)?.let(Uri::parse) ?: incomingUri()
+        val incoming = savedInstanceState?.getString(STATE_URI)?.let(Uri::parse) ?: opened
         if (incoming != null) load(incoming) else pick()
     }
 

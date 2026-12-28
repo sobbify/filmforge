@@ -34,7 +34,8 @@ object Lab {
             var error: String? = null
             var shot: Shot? = null
             try {
-                val original = Photos.saveOriginal(app, jpeg, Photos.newName("original"))
+                val stamp = Photos.stamp()
+                val original = Photos.saveOriginal(app, jpeg, Photos.newName("original", stamp))
                 val source = Photos.decode(jpeg, longSide)
                 // The camera has already metered the shot, so the result matches the viewfinder.
                 val developed = Film.develop(source, stock, FilmSettings(autoExposure = false))
@@ -43,7 +44,7 @@ object Lab {
                 } else {
                     developed.bitmap
                 }
-                val uri = Photos.save(app, result, Photos.newName(stock.id))
+                val uri = Photos.save(app, result, Photos.newName(stock.id, stamp))
                 shot = Shot(original, uri, stock, ThumbnailUtils.extractThumbnail(result, 200, 200))
             } catch (e: OutOfMemoryError) {
                 error = "Not enough memory. Try a smaller size."

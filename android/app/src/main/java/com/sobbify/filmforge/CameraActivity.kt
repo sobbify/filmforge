@@ -362,6 +362,7 @@ class CameraActivity : Activity() {
     private fun openEditor(original: Uri?) {
         val intent = Intent(this, EditorActivity::class.java)
         val shot = Lab.latest
+        intent.putExtra(EditorActivity.EXTRA_STOCK, stock.id) // imports start in the chosen stock
         if (original != null && shot != null) {
             intent.data = original
             intent.putExtra(EditorActivity.EXTRA_STOCK, shot.stock.id)

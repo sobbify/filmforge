@@ -89,8 +89,22 @@ object Photos {
         return if (result.config == Bitmap.Config.ARGB_8888) result else result.copy(Bitmap.Config.ARGB_8888, false)
     }
 
-    fun newName(suffix: String) =
-        "filmforge_" + SimpleDateFormat("yyyyMMdd_HHmmss_SSS", Locale.US).format(Date()) + "_" + suffix + ".jpg"
+    fun stamp(): String = SimpleDateFormat("yyyyMMdd_HHmmss_SSS", Locale.US).format(Date())
+
+    /** A camera shot and its original share a stamp, so one leads to the other. */
+    fun newName(suffix: String, stamp: String = stamp()) = "filmforge_${stamp}_$suffix.jpg"
+
+    fun name(context: Context, uri: Uri): String? = runCatching {
+        context.contentResolver.query(uri, arrayOf(MediaStore.Images.Media.DISPLAY_NAME), null, null, null)
+            ?.use { if (it.moveToFirst()) it.getString(0) else null }
+    }.getOrNull()
+
+    fun find(context: Context, name: String): Uri? {
+        val base = MediaStore.Images.Media.EXTERNAL_CONTENT_URI
+        return context.contentResolver.query(base, arrayOf(MediaStore.Images.Media._ID),
+            "${MediaStore.Images.Media.DISPLAY_NAME} = ?", arrayOf(name), null)
+            ?.use { if (it.moveToFirst()) android.content.ContentUris.withAppendedId(base, it.getLong(0)) else null }
+    }
 
     fun save(context: Context, bitmap: Bitmap, name: String): Uri = insert(context, name, ALBUM) {
         check(bitmap.compress(Bitmap.CompressFormat.JPEG, 95, it)) { "Could not encode the picture" }
