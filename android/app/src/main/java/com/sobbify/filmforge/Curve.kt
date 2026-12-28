@@ -28,17 +28,34 @@ object Curve {
     fun apply(source: Bitmap, p: List<Float>): Bitmap {
         if (p == IDENTITY) return source
         val lut = IntArray(256) { (at(p, it / 255f) * 255).roundToInt() }
+        return remap(source, lut, lut, lut)
+    }
+
+    fun remap(source: Bitmap, r: IntArray, g: IntArray, b: IntArray): Bitmap {
         val out = source.copy(Bitmap.Config.ARGB_8888, true)
         val row = IntArray(out.width)
         for (y in 0 until out.height) {
             out.getPixels(row, 0, out.width, 0, y, out.width, 1)
             for (i in row.indices) {
                 val c = row[i]
-                row[i] = Color.argb(Color.alpha(c), lut[Color.red(c)], lut[Color.green(c)], lut[Color.blue(c)])
+                row[i] = Color.argb(Color.alpha(c), r[Color.red(c)], g[Color.green(c)], b[Color.blue(c)])
             }
             out.setPixels(row, 0, out.width, 0, y, out.width, 1)
         }
         return out
+    }
+}
+
+/** Changes made to the photo before the film sees it, each -1..1. */
+data class Prep(val warmth: Float = 0f, val shadows: Float = 0f, val highlights: Float = 0f) {
+    fun apply(source: Bitmap): Bitmap {
+        if (this == Prep()) return source
+        fun lut(gain: Float) = IntArray(256) {
+            val v = it / 255f
+            val toned = v + 0.25f * shadows * (1 - v) * (1 - v) * (1 - v) + 0.25f * highlights * v * v * v
+            (toned * gain).coerceIn(0f, 1f).times(255).roundToInt()
+        }
+        return Curve.remap(source, lut(1 + 0.15f * warmth), lut(1f), lut(1 - 0.15f * warmth))
     }
 }
 

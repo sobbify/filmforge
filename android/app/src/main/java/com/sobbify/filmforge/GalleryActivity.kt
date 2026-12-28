@@ -16,8 +16,8 @@ import android.widget.BaseAdapter
 import android.widget.GridView
 import android.widget.ImageView
 import android.widget.LinearLayout
-import com.sobbify.filmforge.Ui.chip
 import com.sobbify.filmforge.Ui.dp
+import com.sobbify.filmforge.Ui.icon
 import com.sobbify.filmforge.Ui.label
 import com.sobbify.filmforge.Ui.row
 import com.sobbify.filmforge.Ui.setContentInsideBars
@@ -52,14 +52,14 @@ class GalleryActivity : Activity() {
         val open = viewing
         if (open != null) {
             screen.addView(row(
-                chip("Back") { viewing = null; show() },
-                chip("Edit") { startActivity(Intent(this, EditorActivity::class.java).setData(open)) },
-                chip("Share") {
+                icon(R.drawable.ic_back, "Back") { viewing = null; show() },
+                icon(R.drawable.ic_edit, "Edit") { startActivity(Intent(this, EditorActivity::class.java).setData(open)) },
+                icon(R.drawable.ic_share, "Share") {
                     val send = Intent(Intent.ACTION_SEND).setType("image/*").putExtra(Intent.EXTRA_STREAM, open)
                         .addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
                     startActivity(Intent.createChooser(send, "Share photo"))
                 },
-                chip("Delete") { confirm(listOf(open)) },
+                icon(R.drawable.ic_delete, "Delete") { confirm(listOf(open)) },
             ))
             val picture = ImageView(this)
             runCatching { picture.setImageBitmap(Photos.decode(this, open, 3072)) }
@@ -67,8 +67,9 @@ class GalleryActivity : Activity() {
             screen.addView(picture, LinearLayout.LayoutParams(MATCH_PARENT, 0, 1f))
         } else {
             screen.addView(row(
-                chip("Back") { finish() },
-                chip("Delete selected (${selected.size})") { if (selected.isNotEmpty()) confirm(selected.toList()) },
+                icon(R.drawable.ic_back, "Back") { finish() },
+                icon(R.drawable.ic_delete, "Delete selected") { if (selected.isNotEmpty()) confirm(selected.toList()) }
+                    .apply { text = if (selected.isEmpty()) "" else " ${selected.size}" },
             ))
             if (items.isEmpty()) screen.addView(label("No photos yet.", 15f))
             val grid = GridView(this).apply {

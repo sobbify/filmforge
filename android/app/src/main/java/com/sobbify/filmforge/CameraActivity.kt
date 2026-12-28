@@ -31,6 +31,8 @@ import android.widget.TextView
 import android.widget.Toast
 import com.sobbify.filmforge.Ui.chip
 import com.sobbify.filmforge.Ui.dp
+import com.sobbify.filmforge.Ui.icon
+import com.sobbify.filmforge.Ui.setIcon
 import com.sobbify.filmforge.Ui.label
 import com.sobbify.filmforge.Ui.row
 import com.sobbify.filmforge.Ui.setContentInsideBars
@@ -122,14 +124,14 @@ class CameraActivity : Activity() {
         }
         attachGestures(overlay)
 
-        flashButton = chip("Flash off") { cycleFlash() }
-        val timer = chip("Timer off") {
+        flashButton = icon(R.drawable.ic_flash_off, "Flash off") { cycleFlash() }
+        val timer = icon(R.drawable.ic_timer, "Timer") {
             timerSeconds = when (timerSeconds) { 0 -> 3; 3 -> 10; else -> 0 }
-            it.text = if (timerSeconds == 0) "Timer off" else "Timer ${timerSeconds}s"
+            it.text = if (timerSeconds == 0) "" else " ${timerSeconds}s"
         }
-        val grid = chip("Grid") {
+        val grid = icon(R.drawable.ic_grid, "Grid") {
             overlay.grid = (overlay.grid + 1) % ViewfinderOverlay.GRIDS.size
-            it.text = ViewfinderOverlay.GRIDS[overlay.grid]
+            it.contentDescription = ViewfinderOverlay.GRIDS[overlay.grid]
             it.setSelectedLook(overlay.grid != 0)
         }
         val size = chip("${exportSize}px") {
@@ -176,9 +178,9 @@ class CameraActivity : Activity() {
                 LinearLayout.LayoutParams(0, dp(84), 1f),
             )
             cell(thumbnail, dp(52))
-            cell(chip("Edit") { openEditor(null) }, dp(52))
+            cell(icon(R.drawable.ic_open, "Import a photo") { openEditor(null) }, dp(52))
             cell(shutter, dp(72))
-            cell(chip("Flip") { flip() }, dp(52))
+            cell(icon(R.drawable.ic_flip, "Switch camera") { flip() }, dp(52))
         }
 
         val screen = LinearLayout(this).apply {
@@ -188,7 +190,6 @@ class CameraActivity : Activity() {
             addView(zoomReading)
             addView(exposureHolder)
             addView(strip(row(*chips.toTypedArray())))
-            addView(stockName)
             addView(controls)
         }
         setContentInsideBars(screen)
@@ -304,7 +305,12 @@ class CameraActivity : Activity() {
 
     private fun cycleFlash() {
         flash = when (flash) { Flash.OFF -> Flash.AUTO; Flash.AUTO -> Flash.ON; Flash.ON -> Flash.OFF }
-        flashButton.text = "Flash " + flash.name.lowercase()
+        flashButton.setIcon(when (flash) {
+            Flash.OFF -> R.drawable.ic_flash_off
+            Flash.AUTO -> R.drawable.ic_flash_auto
+            Flash.ON -> R.drawable.ic_flash_on
+        })
+        flashButton.contentDescription = "Flash " + flash.name.lowercase()
         camera.setFlash(flash)
     }
 

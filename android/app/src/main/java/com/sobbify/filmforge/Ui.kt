@@ -39,6 +39,17 @@ object Ui {
         setOnClickListener { onClick(this) }
     }
 
+    /** A button that shows an icon; [description] is what screen readers say. */
+    fun Context.icon(res: Int, description: String, onClick: (TextView) -> Unit) = chip("", onClick).apply {
+        setIcon(res)
+        contentDescription = description
+    }
+
+    fun TextView.setIcon(res: Int) {
+        setCompoundDrawablesWithIntrinsicBounds(res, 0, 0, 0)
+        compoundDrawableTintList = android.content.res.ColorStateList.valueOf(currentTextColor)
+    }
+
     fun TextView.setSelectedLook(selected: Boolean) {
         val context = context
         background = GradientDrawable().apply {
@@ -46,6 +57,7 @@ object Ui {
             setColor(if (selected) ACCENT else Color.rgb(38, 36, 33))
         }
         setTextColor(if (selected) BACKGROUND else TEXT)
+        compoundDrawableTintList = android.content.res.ColorStateList.valueOf(currentTextColor)
         isSelected = selected
     }
 

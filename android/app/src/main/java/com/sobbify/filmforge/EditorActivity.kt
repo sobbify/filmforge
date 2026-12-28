@@ -23,6 +23,7 @@ import android.widget.TextView
 import android.widget.Toast
 import com.sobbify.filmforge.Ui.chip
 import com.sobbify.filmforge.Ui.dp
+import com.sobbify.filmforge.Ui.icon
 import com.sobbify.filmforge.Ui.row
 import com.sobbify.filmforge.Ui.setContentInsideBars
 import com.sobbify.filmforge.Ui.setSelectedLook
@@ -35,11 +36,15 @@ import kotlin.math.min
 
 /** Develops any photo: film settings, adjustments and crop tools. The source file is never changed. */
 class EditorActivity : Activity() {
-    private enum class Tab { FILM, ADJUST, CURVE, CROP }
+    /** In the order the picture passes through them. */
+    private enum class Tab(val icon: Int) {
+        CROP(R.drawable.ic_crop), PREP(R.drawable.ic_prep), FILM(R.drawable.ic_film),
+        ADJUST(R.drawable.ic_tune), CURVE(R.drawable.ic_curve)
+    }
 
     /** Everything that decides what the picture looks like. */
     private data class Edit(val geometry: Geometry, val stock: Stock, val film: FilmSettings, val finishing: Finishing,
-                            val curve: List<Float> = Curve.IDENTITY)
+                            val curve: List<Float> = Curve.IDENTITY, val prep: Prep = Prep())
 
     private val main = Handler(Looper.getMainLooper())
     private val worker = Executors.newSingleThreadExecutor()
@@ -62,7 +67,7 @@ class EditorActivity : Activity() {
     private var rendering = false
 
     // Touched by the worker thread only.
-    private var developedKey: Triple<Geometry, Int, FilmSettings>? = null
+    private var developedKey: List<Any>? = null
     private var developed: Developed? = null
 
     override fun onCreate(savedInstanceState: Bundle?) {
@@ -106,14 +111,14 @@ class EditorActivity : Activity() {
             addView(spinner, FrameLayout.LayoutParams(dp(40), dp(40), Gravity.TOP or Gravity.END))
         }
         val top = row(
-            chip("Back") { finish() },
-            chip("Open") { pick() },
-            chip("Save") { chooseSize(share = false) },
-            chip("Share") { chooseSize(share = true) },
-            chip("Multi-stock") { chooseStocks() },
+            icon(R.drawable.ic_back, "Back") { finish() },
+            icon(R.drawable.ic_open, "Import a photo") { pick() },
+            icon(R.drawable.ic_save, "Save") { chooseSize(share = false) },
+            icon(R.drawable.ic_share, "Share") { chooseSize(share = true) },
+            icon(R.drawable.ic_stack, "Save in several stocks") { chooseStocks() },
         )
         val tabs = row(*Tab.entries.map { t ->
-            chip(t.name.lowercase().replaceFirstChar(Char::uppercase)) { showTab(t) }.also { tabChips[t] = it }
+            icon(t.icon, t.name.lowercase()) { showTab(t) }.also { tabChips[t] = it }
         }.toTypedArray())
         panel = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
 
@@ -135,6 +140,7 @@ class EditorActivity : Activity() {
         cropView.visibility = if (next == Tab.CROP) View.VISIBLE else View.GONE
         panel.removeAllViews()
         when (next) {
+            Tab.PREP -> prepPanel()
             Tab.FILM -> filmPanel()
             Tab.ADJUST -> adjustPanel()
             Tab.CURVE -> {
@@ -150,6 +156,16 @@ class EditorActivity : Activity() {
     private fun percent(v: Float) = "${(v * 100).toInt()}%"
     private fun signed(v: Float) = String.format("%+.1f", v)
     private fun whole(v: Float) = String.format("%+d", v.toInt())
+
+    private fun prepPanel() {
+        fun prep(name: String, value: Float, set: Prep.(Float) -> Prep) {
+            panel.addView(slider(name, -1f, 1f, value, 0.05f, ::signed) { change(edit.copy(prep = edit.prep.set(it))) })
+        }
+        prep("Warmth", edit.prep.warmth) { copy(warmth = it) }
+        prep("Shadows", edit.prep.shadows) { copy(shadows = it) }
+        prep("Highlights", edit.prep.highlights) { copy(highlights = it) }
+        panel.addView(row(chip("Reset") { change(edit.copy(prep = Prep())); showTab(Tab.PREP) }))
+    }
 
     private fun filmPanel() {
         val chips = Film.stocks.map { s ->
@@ -254,7 +270,9 @@ class EditorActivity : Activity() {
     }
 
     private fun pick() {
-        val open = Intent(Intent.ACTION_OPEN_DOCUMENT).addCategory(Intent.CATEGORY_OPENABLE).setType("image/*")
+        val open = Intent(Intent.ACTION_OPEN_DOCUMENT).addCategory(Intent.CATEGORY_OPENABLE).setType("*/*")
+            // Some file apps label DNG as a plain binary file.
+            .putExtra(Intent.EXTRA_MIME_TYPES, arrayOf("image/*", "image/x-adobe-dng", "application/octet-stream"))
         startActivityForResult(open, PICK)
     }
 
@@ -316,10 +334,10 @@ class EditorActivity : Activity() {
             var error: String? = null
             try {
                 original = Photos.apply(bitmap, job.geometry, PREVIEW_SIDE)
-                val key = Triple(job.geometry, job.stock.index, job.film)
+                val key = listOf(job.geometry, job.prep, job.stock.index, job.film)
                 var frame = developed
                 if (frame == null || key != developedKey) {
-                    frame = Film.develop(original, job.stock, job.film)
+                    frame = Film.develop(job.prep.apply(original), job.stock, job.film)
                     developed = frame
                     developedKey = key
                 }
@@ -365,7 +383,7 @@ class EditorActivity : Activity() {
                 // Decode larger when cropping, so the cropped picture can still reach the chosen size.
                 val crop = job.geometry.crop
                 val decodeSide = min(8192, ceil(side / max(0.1f, max(crop.width, crop.height))).toInt())
-                val input = Photos.apply(Photos.decode(this, uri, decodeSide), job.geometry, side)
+                val input = job.prep.apply(Photos.apply(Photos.decode(this, uri, decodeSide), job.geometry, side))
                 // One picture per chosen stock, each with that stock's own white balance default.
                 for (stock in stocks) {
                     val finishing = if (stocks.size == 1) job.finishing
