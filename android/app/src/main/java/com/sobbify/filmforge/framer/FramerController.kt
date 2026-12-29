@@ -491,6 +491,8 @@ class FramerController(context: Context, val settings: FramerSettings, private v
     fun choose(viewX: Float, viewY: Float) {
         val (x, y) = Upright.fromView(viewX, viewY, state.degrees)
         lock = null
+        // A tap is the one thing that moves the guide to something new at once.
+        guide.reset()
         worker.execute { tracker.choose(x, y, seen) }
     }
 

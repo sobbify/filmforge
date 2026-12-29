@@ -37,29 +37,31 @@ class Guide {
 
     private val thirds = listOf(1f / 3, 2f / 3)
 
-    private fun find(scene: Scene): Found? {
+    /** Everything that could be framed, most wanted first. */
+    private fun find(scene: Scene): List<Found> {
         val s = scene.subject
         val sun = scene.look.sun
         val horizon = scene.look.horizon
         val lead = scene.look.leadTo
         // A named subject, then the sun, then where lines lead, then what stands out, then the horizon.
-        if (s != null && s.kind != Kind.SHAPE) return subject(scene, s)
-        if (sun != null) return Found("sun", sun) {
+        val all = ArrayList<Found>()
+        if (s != null && s.kind != Kind.SHAPE) all.add(subject(scene, s))
+        if (sun != null) all.add(Found("sun", sun) {
             val rows = if (horizon != null && horizon > sun.second) listOf(1f / 3, 0.45f) else listOf(1f / 3, 0.5f)
             val columns = if (scene.look.symmetry > 0.72f) listOf(0.5f) else listOf(1f / 3, 2f / 3, 0.5f)
             columns.flatMap { x -> rows.map { y -> x to y } }
-        }
-        if (lead != null) return Found("vanishing point", lead) {
+        })
+        if (lead != null) all.add(Found("vanishing point", lead) {
             if (scene.look.symmetry > 0.72f) listOf(0.5f to lead.second.coerceIn(1f / 3, 2f / 3))
             else thirds.flatMap { x -> thirds.map { y -> x to y } }
-        }
-        if (s != null) return subject(scene, s)
-        if (horizon != null) return Found("horizon", 0.5f to horizon) {
+        })
+        if (s != null && s.kind == Kind.SHAPE) all.add(subject(scene, s))
+        if (horizon != null) all.add(Found("horizon", 0.5f to horizon) {
             // Both third lines are good. List first the one that gives room to the busier half.
             val rows = if (scene.look.skyDetail > 0.08f) listOf(2f / 3, 1f / 3) else listOf(1f / 3, 2f / 3)
             rows.map { 0.5f to it }
-        }
-        return null
+        })
+        return all
     }
 
     private fun subject(scene: Scene, s: Subject): Found {
@@ -99,14 +101,16 @@ class Guide {
 
     /** @param moved how far the picture has shifted since [scene] was captured. */
     fun update(scene: Scene, now: Long, moved: Pair<Float, Float> = 0f to 0f): Guidance? {
-        var found = find(scene)
-        if (found == null || (name != null && found.name != name)) {
+        val all = find(scene)
+        // Once locked, stay with that thing even if something more interesting turns up.
+        var found = if (name == null) all.firstOrNull() else all.firstOrNull { it.name == name }
+        if (found == null) {
+            if (name == null) return null
             if (lostSince == 0L) lostSince = now
-            // A missed look or two keeps the lock.
-            if (name != null && now - lostSince < 1500) return guidance(scene)
+            if (now - lostSince < 4000) return guidance(scene)
             reset()
+            found = all.firstOrNull() ?: return null
         }
-        found = found ?: return null
         lostSince = 0
         val seen = (found.at.first + moved.first).coerceIn(0f, 1f) to (found.at.second + moved.second).coerceIn(0f, 1f)
         if (name == null) {

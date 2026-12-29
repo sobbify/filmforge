@@ -6,6 +6,7 @@ import com.sobbify.filmforge.framer.Analysis
 import com.sobbify.filmforge.framer.Guide
 import com.sobbify.filmforge.framer.Picture
 import com.sobbify.filmforge.framer.Step
+import com.sobbify.filmforge.framer.Tracker
 import com.sobbify.filmforge.framer.Box
 import com.sobbify.filmforge.framer.Coach
 import com.sobbify.filmforge.framer.Composer
@@ -161,6 +162,27 @@ class FramerTest {
             assertNull(look.sun)
             assertNull(look.leadTo)
         }
+    }
+
+    @Test
+    fun theTrackerSticksWithItsSubject() {
+        val tracker = Tracker()
+        val cup = Subject(Box(0.1f, 0.4f, 0.4f, 0.7f), Kind.OBJECT, "cup", 0.6f)
+        tracker.update(listOf(cup))
+        val rival = Subject(Box(0.55f, 0.3f, 0.85f, 0.75f), Kind.OBJECT, "vase", 0.7f)
+        repeat(20) { assertEquals("cup", tracker.update(listOf(cup.copy(name = "bowl"), rival))!!.name) }
+        repeat(10) { assertEquals("cup", tracker.update(listOf(rival))!!.name) }
+        assertEquals("vase", tracker.update(listOf(rival))!!.name)
+    }
+
+    @Test
+    fun theGuideDoesNotJumpToSomethingNewWhileLocked() {
+        val guide = Guide()
+        val sun = Look(sun = 0.8f to 0.3f)
+        val first = guide.update(scene(null, look = sun), 0)!!
+        val later = guide.update(scene(person(Box(0.1f, 0.3f, 0.4f, 1f)), look = sun), 3000)!!
+        assertEquals(first.target, later.target)
+        assertEquals(first.anchor, later.anchor)
     }
 
     @Test
