@@ -245,6 +245,8 @@ class CameraController(
         try {
             applySettings(request)
             session?.setRepeatingRequest(request.build(), watcher, handler)
+        } catch (e: IllegalStateException) {
+            // A new session is replacing this one. It calls here again, with these settings, once ready.
         } catch (e: Exception) {
             report(generation, e.message ?: "Camera stopped")
         }
