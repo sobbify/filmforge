@@ -54,6 +54,12 @@ class FramerSettings(context: Context) {
     fun practised(topic: Topic) = prefs.getInt("practised_${topic.name}", 0)
     fun practised(topic: Topic, count: Int) = prefs.edit().putInt("practised_${topic.name}", count).apply()
 
+    /** Scores of the latest shots, oldest first. */
+    val scores: List<Int>
+        get() = prefs.getString("scores", "").orEmpty().split(',').mapNotNull { it.toIntOrNull() }
+    fun addScore(score: Int) =
+        prefs.edit().putString("scores", (scores + score).takeLast(20).joinToString(",")).apply()
+
     fun muted(topic: Topic) = prefs.getBoolean("mute_${topic.name}", false)
     fun mute(topic: Topic, v: Boolean) = prefs.edit().putBoolean("mute_${topic.name}", v).apply()
 

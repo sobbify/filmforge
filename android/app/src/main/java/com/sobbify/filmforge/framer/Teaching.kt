@@ -72,6 +72,19 @@ object Teaching {
         return Review(score(tips), strengths(scene, tips).take(2), tips.firstOrNull())
     }
 
+    /** How recent shots have gone, or null before there are enough to say. */
+    fun trend(scores: List<Int>): String? {
+        if (scores.size < 4) return null
+        val recent = scores.takeLast(scores.size / 2).average()
+        val before = scores.dropLast(scores.size / 2).average()
+        val way = when {
+            recent - before > 4 -> "improving"
+            before - recent > 4 -> "slipping a little"
+            else -> "steady"
+        }
+        return "Last ${scores.size} shots average ${scores.average().roundToInt()}, $way."
+    }
+
     /** Whether a shot counts towards practising [topic]. */
     fun passes(topic: Topic, scene: Scene): Boolean {
         if (topic == Topic.LEVEL) return scene.roll?.let { abs(it) < 1.3f } == true

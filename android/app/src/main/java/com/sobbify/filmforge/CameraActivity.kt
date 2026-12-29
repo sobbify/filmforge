@@ -514,6 +514,7 @@ class CameraActivity : Activity() {
             running.zoom = zoom
             running.maxZoom = camera.maxZoom
             running.onZoom = ::autoZoom
+            running.onFixed = framerPanel::praise
             running.degrees = deviceDegrees
             running.start()
             camera.setAnalyzer(running::offer)

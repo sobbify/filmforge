@@ -80,12 +80,17 @@ class FramerController(context: Context, val settings: FramerSettings, private v
     private var lastScene: Scene? = null
     private var zoomVotes = 0
     private var zoomAfter = 0L
+    /** The zoom the photographer chose, to go back to when the subject leaves. */
+    private var ownZoom = 1f
+    private var lostSince = 0L
 
     /** Current and largest zoom, kept up to date by the camera screen. */
     var zoom = 1f
     var maxZoom = 1f
     /** Asked to move the lens. */
     var onZoom: ((Float) -> Unit)? = null
+    /** The photographer has just put right the tip that was showing. */
+    var onFixed: (() -> Unit)? = null
 
     /** Level of the phone, from the gravity sensor. */
     private var gravity = floatArrayOf(0f, 9.8f, 0f)
@@ -97,6 +102,8 @@ class FramerController(context: Context, val settings: FramerSettings, private v
     fun start() {
         if (running) return
         running = true
+        ownZoom = zoom
+        lostSince = 0
         coach.focus = settings.practice
         Topic.values().forEach { if (settings.muted(it)) coach.muted.add(it) else coach.muted.remove(it) }
         (sensors.getDefaultSensor(Sensor.TYPE_GRAVITY) ?: sensors.getDefaultSensor(Sensor.TYPE_ACCELEROMETER))
@@ -132,6 +139,8 @@ class FramerController(context: Context, val settings: FramerSettings, private v
     /** The photographer set the zoom by hand: leave it alone for a while. */
     fun holdZoom() {
         zoomAfter = SystemClock.elapsedRealtime() + 12_000
+        ownZoom = zoom
+        lostSince = 0
         reset()
     }
 
@@ -180,7 +189,9 @@ class FramerController(context: Context, val settings: FramerSettings, private v
                 } else "${topic.title}: $count of ${Teaching.GOAL}"
             }
         }
-        return Teaching.review(scene) to progress
+        val result = Teaching.review(scene)
+        if (scene.subject != null) settings.addScore(result.score)
+        return result to progress
     }
 
     fun practise(topic: Topic?) {
@@ -203,6 +214,13 @@ class FramerController(context: Context, val settings: FramerSettings, private v
 
     override fun onSensorChanged(event: SensorEvent) {
         for (i in 0..2) gravity[i] += (event.values[i] - gravity[i]) * 0.2f
+        // The level line follows the hand at sensor speed, not at the model's.
+        if (!running || !settings.autoLevel) return
+        val tilt = roll()?.takeIf { abs(it) in 0.4f..10f } ?: 0f
+        if (abs(tilt - state.tilt) >= 0.3f || (tilt == 0f && state.tilt != 0f)) {
+            state = state.copy(tilt = tilt)
+            show(state)
+        }
     }
 
     override fun onAccuracyChanged(sensor: Sensor?, accuracy: Int) = Unit
@@ -327,12 +345,22 @@ class FramerController(context: Context, val settings: FramerSettings, private v
             suggestion = null
             lock = null
         }
-        if (coach.update(advice.tips, now)) settings.save(coach.progress)
+        if (coach.update(advice.tips, now)) {
+            settings.save(coach.progress)
+            onFixed?.invoke()
+        }
         val tip = coach.current
         lastScene = scene
 
         // Zoom only once several looks agree, and never under an accepted frame or a tapped finger.
+        if (scene.subject != null) lostSince = 0 else if (lostSince == 0L) lostSince = now
         if (settings.autoZoom && lock == null && now >= zoomAfter) {
+            // Zoomed in on something that has gone: open back up to where the photographer was.
+            if (lostSince != 0L && now - lostSince > 2_500 && zoom > ownZoom * 1.05f) {
+                lostSince = 0
+                zoomAfter = now + 3_000
+                onZoom?.invoke(ownZoom)
+            }
             val next = AutoZoom.target(scene, zoom, maxZoom)
             zoomVotes = if (next == null) 0 else zoomVotes + 1
             if (next != null && zoomVotes >= 3) {

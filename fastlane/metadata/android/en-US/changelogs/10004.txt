@@ -1,0 +1,5 @@
+AI Framer
+- Auto zoom to your subject
+- Auto level on the framed copy
+- Frame score, shot reviews, lessons and practice
+- Finer framing suggestions

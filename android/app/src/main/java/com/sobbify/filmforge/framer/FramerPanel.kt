@@ -90,6 +90,17 @@ class FramerPanel(
         draw()
     }
 
+    private var praiseUntil = 0L
+
+    /** A small reward for fixing something: a tick under the finger and a word. */
+    fun praise() {
+        if (hidden) return
+        praiseUntil = android.os.SystemClock.elapsedRealtime() + 1500
+        chip.performHapticFeedback(android.view.HapticFeedbackConstants.CONTEXT_CLICK)
+        chip.postDelayed({ draw() }, 1550)
+        draw()
+    }
+
     /** Shows the critique of the last shot for a few seconds. */
     fun review(next: Pair<Review, String?>?) {
         verdict = next ?: return
@@ -123,6 +134,10 @@ class FramerPanel(
             tip == null -> state.note.orEmpty()
             c?.settings?.mode == Mode.LEARN && !c.progress().familiar(tip.topic) -> "${tip.short}. ${tip.noticed}"
             else -> tip.short
+        }
+        if (on && shown == null && android.os.SystemClock.elapsedRealtime() < praiseUntil) {
+            chip.visibility = View.VISIBLE
+            chip.text = "✓ Nicely fixed"
         }
         card.visibility = if (on && shown != null) View.VISIBLE else View.GONE
         if (shown != null && card.tag != shown.topic) fill(shown)
@@ -170,6 +185,9 @@ class FramerPanel(
         val c = controller() ?: return
         activity.sheet("Lessons") { dialog ->
             val list = LinearLayout(activity).apply { orientation = LinearLayout.VERTICAL }
+            Teaching.trend(c.settings.scores)?.let {
+                list.addView(activity.label(it, 14f).apply { setPadding(dp(24), dp(4), dp(24), 0) })
+            }
             Teaching.lessons.forEach { lesson ->
                 val topic = lesson.topic
                 val count = c.settings.practised(topic)
