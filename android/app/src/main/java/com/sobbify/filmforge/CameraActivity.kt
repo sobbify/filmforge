@@ -120,7 +120,7 @@ class CameraActivity : Activity() {
     private var recording = false
     private var recordedSeconds = 0
     private var videoRate = 24
-    private val fx = BooleanArray(4) // dust, scan lines, glitch, jitter
+    private val fx = BooleanArray(5) // dust, scan lines, glitch, jitter, rough
     private lateinit var photoTiles: LinearLayout
     private lateinit var videoTiles: LinearLayout
     private lateinit var modePhoto: TextView
@@ -128,9 +128,9 @@ class CameraActivity : Activity() {
     private lateinit var videoStatus: TextView
     private lateinit var recordTime: TextView
     private lateinit var shutterDot: View
-    private val fxNames = listOf("Dust", "Scan lines", "Glitch", "Jitter")
+    private val fxNames = listOf("Dust", "Scan lines", "Glitch", "Jitter", "Rough")
     private val look get() = VideoLook(
-        if (fx[0]) 0.8f else 0f, if (fx[1]) 0.7f else 0f, if (fx[2]) 0.7f else 0f, if (fx[3]) 0.8f else 0f, videoRate, style,
+        if (fx[0]) 0.8f else 0f, if (fx[1]) 0.7f else 0f, if (fx[2]) 0.7f else 0f, if (fx[3]) 0.8f else 0f, videoRate, style, fx[4],
     )
     private val clock = object : Runnable {
         override fun run() {
@@ -160,7 +160,7 @@ class CameraActivity : Activity() {
         exportSize = prefs.getInt("size", 2048)
         videoRate = prefs.getInt("fps", 24)
         style = Style(prefs.getFloat("warmth", 0f), prefs.getFloat("tint", 0f), prefs.getFloat("colour", 0f))
-        fx.indices.forEach { fx[it] = prefs.getBoolean("fx$it", true) }
+        fx.indices.forEach { fx[it] = prefs.getBoolean("fx$it", it == 4) }
         camera = CameraController(this, ::onCameraReady) { message ->
             busy = false
             toast(message)
@@ -297,7 +297,7 @@ class CameraActivity : Activity() {
             showDividers = LinearLayout.SHOW_DIVIDER_MIDDLE
             setDividerDrawable(android.graphics.drawable.GradientDrawable().apply { setColor(Ui.LINE); setSize(dp(1), dp(1)) })
         }
-        val fxIcons = listOf(R.drawable.ic_grain, R.drawable.ic_tune, R.drawable.ic_stack, R.drawable.ic_film)
+        val fxIcons = listOf(R.drawable.ic_grain, R.drawable.ic_tune, R.drawable.ic_stack, R.drawable.ic_film, R.drawable.ic_film)
         val effects = tileRow()
         fxNames.forEachIndexed { i, name ->
             effects.addView(Ui.Tile(this, fxIcons[i], name).apply {
@@ -511,10 +511,15 @@ class CameraActivity : Activity() {
         if (wanted && framer == null) framer = FramerController(this, framerSettings) { framerPanel.show(it) }
         val running = framer
         if (wanted && running != null) {
+            running.zoom = zoom
+            running.maxZoom = camera.maxZoom
+            running.onZoom = ::autoZoom
+            running.onFixed = framerPanel::praise
             running.degrees = deviceDegrees
             running.start()
             camera.setAnalyzer(running::offer)
         } else {
+            zoomRamp?.cancel()
             camera.setAnalyzer(null)
             running?.stop()
         }
@@ -693,10 +698,35 @@ class CameraActivity : Activity() {
     }
 
     private fun setZoomTo(value: Float) {
+        zoomRamp?.cancel()
         zoom = value.coerceIn(1f, camera.maxZoom)
         camera.setZoom(zoom)
         showZoom()
-        framer?.reset()
+        framer?.zoom = zoom
+        framer?.holdZoom()
+    }
+
+    private var zoomRamp: android.animation.ValueAnimator? = null
+
+    /** Glides to the zoom the framer asked for. */
+    private fun autoZoom(target: Float) {
+        if (busy || recording || videoMode) return
+        val from = zoom
+        val to = target.coerceIn(1f, camera.maxZoom)
+        zoomRamp?.cancel()
+        zoomRamp = android.animation.ValueAnimator.ofFloat(from, to).apply {
+            duration = 450
+            addUpdateListener {
+                val next = it.animatedValue as Float
+                val ratio = next / zoom
+                zoom = next
+                camera.setZoom(next)
+                showZoom()
+                framer?.zoom = next
+                framer?.zoomed(ratio)
+            }
+            start()
+        }
     }
 
     /** The ringed half of the zoom pill shows the exact zoom. */
@@ -726,10 +756,12 @@ class CameraActivity : Activity() {
     private fun attachGestures(view: ViewfinderOverlay) {
         val pinch = ScaleGestureDetector(this, object : ScaleGestureDetector.SimpleOnScaleGestureListener() {
             override fun onScale(detector: ScaleGestureDetector): Boolean {
+                zoomRamp?.cancel()
                 zoom = (zoom * detector.scaleFactor).coerceIn(1f, camera.maxZoom)
                 camera.setZoom(zoom)
                 showZoom()
-                framer?.reset()
+                framer?.zoom = zoom
+                framer?.holdZoom()
                 return true
             }
         })
@@ -872,7 +904,10 @@ class CameraActivity : Activity() {
 
     private fun onCameraReady() {
         busy = false
+        zoomRamp?.cancel()
         zoom = 1f
+        framer?.zoom = zoom
+        framer?.maxZoom = camera.maxZoom
         showZoom()
         flashButton.visibility = if (camera.hasFlash) View.VISIBLE else View.GONE
         flashTile.alpha = if (camera.hasFlash) 1f else 0.3f
@@ -932,11 +967,14 @@ class CameraActivity : Activity() {
             }
             countdown.value = 0
             val chosen = stock
+            zoomRamp?.cancel()
             val reframe = framer?.reframe(front)
+            val critique = if (framerSettings.enabled) framer?.review(front) else null
             camera.takePicture(deviceDegrees) { jpeg ->
                 busy = false
                 sound.play(MediaActionSound.SHUTTER_CLICK)
                 overlay.blink()
+                framerPanel.review(critique?.takeIf { framerSettings.reviews || it.second != null })
                 Lab.develop(this@CameraActivity, jpeg, chosen, exportSize, style, reframe)
                 if (Focus.active(this@CameraActivity)) announce("Held until focus ends")
             }

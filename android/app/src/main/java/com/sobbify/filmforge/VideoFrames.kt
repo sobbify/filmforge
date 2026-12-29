@@ -29,6 +29,8 @@ data class VideoLook(
     val jitter: Float = 0f,
     val framesPerSecond: Int = 24,
     val style: Style = Style(),
+    /** Judder, exposure that pumps and heavy compression, as a roughly processed MP4 has. */
+    val rough: Boolean = false,
 ) {
     fun effects() = floatArrayOf(dust, scanLines, glitch, jitter)
 }
@@ -212,7 +214,8 @@ object VideoFrames {
                 drawnAll = info.flags and MediaCodec.BUFFER_FLAG_END_OF_STREAM != 0
                 if (start < 0 && info.size > 0) start = info.presentationTimeUs
                 val time = info.presentationTimeUs - start
-                // Frames between the ones the chosen speed needs are skipped.
+                // Frames between the ones the chosen speed needs are skipped. In the rough look each kept
+                // frame then snaps to an even grid, so motion steps unevenly as after a frame rate conversion.
                 if (info.size == 0 || time < due) {
                     decoder.releaseOutputBuffer(index, false)
                     continue
@@ -242,17 +245,21 @@ object VideoFrames {
                     frame, (width * fit).roundToInt() / 2 * 2, (height * fit).roundToInt() / 2 * 2, true,
                 )
                 // The camera metered the clip, so exposure stays put from frame to frame.
-                val result = Film.develop(sized, stock, FilmSettings(autoExposure = false, seed = developed * 7907 + 1))
+                val result = Film.develop(sized, stock, FilmSettings(
+                    // Metering every frame on its own makes brightness pump, which the rough look wants.
+                    autoExposure = look.rough, seed = developed * 7907 + 1,
+                ))
                 if (developed == 0) exposure = result.usedExposure
                 finish(result.bitmap, stock.index, stock.autoWhiteBalance, developed == 0, exposure,
                     look.effects(), developed)
 
                 val styled = look.style.apply(result.bitmap, stock)
-                if (encoder == null) encoder = newEncoder(result.bitmap.width, result.bitmap.height, look.framesPerSecond)
+                if (encoder == null) encoder = newEncoder(result.bitmap.width, result.bitmap.height, look.framesPerSecond, look.rough)
                 // Uneven transport: frames arrive a little early or late, and sometimes stick.
                 var shift = ((wobble.nextFloat() - 0.5f) * 0.9f * interval * look.jitter).toLong()
                 if (wobble.nextFloat() < 0.04f * look.jitter) shift += interval * 3 / 2
-                val stamp = max(lastStamp + 1000, time + shift)
+                val shown = if (look.rough) (time + interval / 2) / interval * interval else time
+                val stamp = max(lastStamp + 1000, shown + shift)
                 lastStamp = stamp
                 send(styled, stamp)
                 drain(false)
@@ -298,12 +305,13 @@ object VideoFrames {
     }
 
     /** H.264 at a bit rate high enough to keep the grain, as far as the phone allows. */
-    private fun newEncoder(width: Int, height: Int, rate: Int): MediaCodec {
+    private fun newEncoder(width: Int, height: Int, rate: Int, rough: Boolean): MediaCodec {
         val mime = MediaFormat.MIMETYPE_VIDEO_AVC
         fun format() = MediaFormat.createVideoFormat(mime, width, height).apply {
             setInteger(MediaFormat.KEY_COLOR_FORMAT, MediaCodecInfo.CodecCapabilities.COLOR_FormatYUV420Flexible)
             setInteger(MediaFormat.KEY_FRAME_RATE, rate)
-            setInteger(MediaFormat.KEY_I_FRAME_INTERVAL, 1)
+            // Rare full frames let compression damage build up before it clears.
+            setInteger(MediaFormat.KEY_I_FRAME_INTERVAL, if (rough) 3 else 1)
             setInteger(MediaFormat.KEY_COLOR_STANDARD, MediaFormat.COLOR_STANDARD_BT709)
             setInteger(MediaFormat.KEY_COLOR_RANGE, MediaFormat.COLOR_RANGE_LIMITED)
             setInteger(MediaFormat.KEY_COLOR_TRANSFER, MediaFormat.COLOR_TRANSFER_SDR_VIDEO)
@@ -312,7 +320,7 @@ object VideoFrames {
             MediaFormat.createVideoFormat(mime, width, height))) { "This phone cannot encode ${width}x$height video" }
         val codec = MediaCodec.createByCodecName(name)
         val limits = codec.codecInfo.getCapabilitiesForType(mime).videoCapabilities!!.bitrateRange
-        val wanted = (width.toLong() * height * rate * 0.9).toLong().coerceAtMost(80_000_000L).toInt()
+        val wanted = (width.toLong() * height * rate * if (rough) 0.06 else 0.9).toLong().coerceAtMost(80_000_000L).toInt()
         codec.configure(format().apply { setInteger(MediaFormat.KEY_BIT_RATE, limits.clamp(wanted)) },
             null, null, MediaCodec.CONFIGURE_FLAG_ENCODE)
         codec.start()

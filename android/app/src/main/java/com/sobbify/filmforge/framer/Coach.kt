@@ -21,6 +21,9 @@ class Coach(val progress: Progress = Progress()) {
     var current: Tip? = null
         private set
 
+    /** The topic being practised goes to the front of the queue. */
+    var focus: Topic? = null
+
     fun reset() {
         since.clear()
         shown = null
@@ -36,6 +39,7 @@ class Coach(val progress: Progress = Progress()) {
     /** @return true when the photographer has just fixed the tip that was showing. */
     fun update(tips: List<Tip>, now: Long): Boolean {
         val live = tips.filter { it.topic !in muted && (dismissed[it.topic] ?: 0) <= now }
+            .sortedByDescending { it.weight + if (it.topic == focus) 1f else 0f }
         since.keys.retainAll(live.map { it.topic }.toSet())
         for (t in live) since.putIfAbsent(t.topic, now)
         var solved = false
@@ -46,8 +50,8 @@ class Coach(val progress: Progress = Progress()) {
             if (again != null) {
                 goneAt = 0
                 shown = again
-                val urgent = live.firstOrNull { it.weight >= again.weight + 0.25f && now - since.getValue(it.topic) >= 1200 }
-                if (urgent != null && now - shownAt >= 2500) show(urgent, now)
+                val urgent = live.firstOrNull { it.weight >= again.weight + 0.25f && now - since.getValue(it.topic) >= 600 }
+                if (urgent != null && now - shownAt >= 1500) show(urgent, now)
             } else {
                 if (goneAt == 0L) goneAt = now
                 if (now - goneAt >= 1200) {
@@ -60,7 +64,7 @@ class Coach(val progress: Progress = Progress()) {
                 }
             }
         }
-        if (shown == null) live.firstOrNull { now - since.getValue(it.topic) >= 1200 }?.let { show(it, now) }
+        if (shown == null) live.firstOrNull { now - since.getValue(it.topic) >= 600 }?.let { show(it, now) }
         current = shown
         return solved
     }

@@ -1,0 +1,10 @@
+AI Framer
+- Guided shot: picks a subject and walks you into the frame
+- Better thirds, leading lines, sun and skyline detection
+- Stays on one subject; tap to change
+- Auto zoom and auto level
+- Frame score, shot reviews and lessons
+- Faster, now a single mode
+
+Video
+- New Rough look: judder, exposure pumping and compression
