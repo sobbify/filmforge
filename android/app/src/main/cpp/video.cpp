@@ -120,7 +120,10 @@ JNIEXPORT void JNICALL Java_com_sobbify_filmforge_VideoFrames_finish(
         controls.exposure = exposure;
         held = film::autoWhiteBalance(image, film::filmCurves(film::STOCKS[index], controls));
       }
+      const auto plain = image.data;
       film::adjust(image, 0, 0, 0, &held);
+      // Same default strength as Film.WB_STRENGTH: three parts balanced, one part as developed.
+      for (size_t i = 0; i < plain.size(); i++) image.data[i] = uint8_t((image.data[i] * 3 + plain[i] + 2) / 4);
     }
     film::damage(image, {e[0], e[1], e[2], e[3]}, uint32_t(frame));
     for (int y = 0; y < image.height; y++) std::memcpy(out.row(y), &image.data[y * bytes], bytes);

@@ -1,6 +1,7 @@
 package com.sobbify.filmforge
 
 import android.graphics.Bitmap
+import kotlin.math.roundToInt
 
 data class Stock(
     val index: Int,
@@ -38,7 +39,7 @@ data class Finishing(
     val contrast: Float = 0f,
     val saturation: Float = 0f,
     /** How much of the auto white balance to keep, 0..1. */
-    val wbStrength: Float = 1f,
+    val wbStrength: Float = Film.WB_STRENGTH,
 ) {
     fun toArray() = floatArrayOf(
         if (autoWhiteBalance) 1f else 0f, exposure, temperature, tint, contrast, saturation,
@@ -51,6 +52,9 @@ class Developed(val bitmap: Bitmap, val stock: Stock, val settings: FilmSettings
 /** The C++ film engine (src/main/cpp). Calls are slow: keep them off the main thread. */
 object Film {
     const val LUT_SIZE = 17
+
+    /** How much of the auto white balance is applied unless the editor says otherwise. */
+    const val WB_STRENGTH = 0.75f
 
     init {
         System.loadLibrary("filmforge")
@@ -101,5 +105,17 @@ object Film {
     private external fun finish(
         developed: Bitmap, target: Bitmap, stock: Int, settings: FloatArray, usedExposure: Float, finishing: FloatArray,
     )
-    external fun previewLut(stock: Int, size: Int, balance: Boolean): ByteArray
+    /** The viewfinder table, with auto white balance at its default strength. */
+    fun viewfinderLut(stock: Int, size: Int, balance: Boolean): ByteArray {
+        if (!balance) return previewLut(stock, size, false)
+        val full = previewLut(stock, size, true)
+        val none = previewLut(stock, size, false)
+        return ByteArray(full.size) { i ->
+            val from = none[i].toInt() and 255
+            val to = full[i].toInt() and 255
+            (from + (to - from) * WB_STRENGTH).roundToInt().toByte()
+        }
+    }
+
+    private external fun previewLut(stock: Int, size: Int, balance: Boolean): ByteArray
 }

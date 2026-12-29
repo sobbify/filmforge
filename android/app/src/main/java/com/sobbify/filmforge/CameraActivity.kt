@@ -680,7 +680,7 @@ class CameraActivity : Activity() {
             if (job != lookJob) return@execute // a newer look is already waiting
             val base = lutCache.getOrPut(wanted.index) {
                 if (wanted.index < 0) Style.identity()
-                else Film.previewLut(wanted.index, Film.LUT_SIZE, wanted.autoWhiteBalance)
+                else Film.viewfinderLut(wanted.index, Film.LUT_SIZE, wanted.autoWhiteBalance)
             }
             val table = chosen.apply(base, wanted)
             main.post { if (job == lookJob) preview.setLook(table, wanted.vignette) }
