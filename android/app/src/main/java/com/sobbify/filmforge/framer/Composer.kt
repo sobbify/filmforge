@@ -212,6 +212,15 @@ object Composer {
         val down = rows.minOf { abs(focusY - it) }
         total -= across * 0.9f + down * 0.7f
 
+        // A frame edge through the neck, knees or ankles of a person looks like an accident.
+        if (s.kind == Kind.PERSON && box.height > 0f) {
+            val cut = (crop.bottom - box.top) / box.height
+            val neck = face?.let { (it.bottom - box.top) / box.height }
+            if ((cut > 0.7f && cut < 0.8f) || (cut > 0.9f && cut < 0.995f) ||
+                (neck != null && abs(cut - neck) < 0.05f)
+            ) total -= 0.25f
+        }
+
         if (s.kind == Kind.PERSON && !closeUp(s)) {
             val above = y(head.top)
             total -= max(0f, above - 0.24f) * 1.4f + max(0f, 0.05f - above) * 2f
@@ -269,6 +278,25 @@ object Composer {
                     centredScore = value
                 }
             }
+        }
+        // Settle between the grid points, so the frame lands where it should and not merely nearby.
+        var step = 0.02f
+        repeat(3) {
+            val from = best
+            for (dx in -1..1) for (dy in -1..1) for (grow in -1..1) {
+                val w = from.width * (1 + grow * step)
+                val h = from.height * (1 + grow * step)
+                if (w > whole.width + 1e-4f || h > whole.height + 1e-4f || w < whole.width * 0.6f - 1e-4f) continue
+                val l = (from.cx - w / 2 + dx * step).coerceIn(0f, max(0f, 1f - w))
+                val t = (from.cy - h / 2 + dy * step).coerceIn(0f, max(0f, 1f - h))
+                val crop = Box(l, t, l + w, t + h)
+                val value = score(scene, crop)
+                if (value > bestScore) {
+                    best = crop
+                    bestScore = value
+                }
+            }
+            step /= 2
         }
         val gain = bestScore - score(scene, whole)
         return when {

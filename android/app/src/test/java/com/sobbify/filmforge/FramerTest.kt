@@ -1,5 +1,7 @@
 package com.sobbify.filmforge
 
+import com.sobbify.filmforge.framer.AutoZoom
+import com.sobbify.filmforge.framer.Teaching
 import com.sobbify.filmforge.framer.Box
 import com.sobbify.filmforge.framer.Coach
 import com.sobbify.filmforge.framer.Composer
@@ -63,6 +65,31 @@ class FramerTest {
         coach.update(emptyList(), 3000)
         assertTrue(coach.update(emptyList(), 4300))
         assertEquals(1, coach.progress.solved[Topic.LEVEL])
+    }
+
+    @Test
+    fun autoZoomGrowsASmallSubjectButKeepsItInside() {
+        val small = scene(person(Box(0.42f, 0.4f, 0.58f, 0.65f)))
+        val zoom = AutoZoom.target(small, 1f, 8f)!!
+        assertTrue(zoom > 1.5f && zoom <= AutoZoom.LIMIT)
+        val after = AutoZoom.rescale(small.subject!!.box, zoom)
+        assertTrue(after.top > 0f && after.bottom < 1f)
+        assertNull(AutoZoom.target(scene(person(Box(0.02f, 0.4f, 0.18f, 0.65f))), 1f, 8f))
+        assertNull(AutoZoom.target(scene(person(Box(0.3f, 0.1f, 0.7f, 0.85f))), 1f, 8f))
+    }
+
+    @Test
+    fun autoZoomBacksOffWhenTheSubjectOverflows() {
+        assertTrue(AutoZoom.target(scene(person(Box(0f, 0.02f, 1f, 1f))), 2f, 8f)!! < 2f)
+    }
+
+    @Test
+    fun aTidyShotScoresHigherAndCountsAsPractice() {
+        val good = scene(person(Box(0.2f, 0.28f, 0.47f, 1f)))
+        val tilted = good.copy(roll = 5f)
+        assertTrue(Teaching.review(good).score > Teaching.review(tilted).score)
+        assertTrue(Teaching.passes(Topic.PLACEMENT, good))
+        assertFalse(Teaching.passes(Topic.LEVEL, tilted))
     }
 
     @Test

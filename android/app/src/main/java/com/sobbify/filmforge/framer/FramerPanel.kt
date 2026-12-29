@@ -32,6 +32,8 @@ class FramerPanel(
     private var open: Tip? = null
     private var demo = false
     private var hidden = false
+    private var verdict: Pair<Review, String?>? = null
+    private val dismissVerdict = Runnable { verdict = null; draw() }
 
     private fun dp(v: Int) = activity.dp(v)
     private fun dim() = activity.rounded(Color.argb(200, 20, 20, 20), 18)
@@ -53,6 +55,11 @@ class FramerPanel(
         background = activity.rounded(Color.argb(232, 20, 20, 20), 24)
         setPadding(dp(18), dp(14), dp(18), dp(10))
     }
+    private val result = activity.label("", 13f).apply {
+        background = activity.rounded(Color.argb(232, 20, 20, 20), 20)
+        setPadding(dp(16), dp(12), dp(16), dp(12))
+        setOnClickListener { verdict = null; draw() }
+    }
     private val actions = LinearLayout(activity).apply { gravity = Gravity.CENTER }
     private val use = activity.pill("Use frame", Ui.PAPER, Ui.INK) { controller()?.accept() }
     private val no = activity.pill("No", Color.argb(200, 20, 20, 20)) { controller()?.refuse() }
@@ -67,6 +74,9 @@ class FramerPanel(
         frame.addView(card, FrameLayout.LayoutParams(MATCH_PARENT, WRAP_CONTENT, Gravity.TOP).apply {
             setMargins(dp(8), dp(52), dp(8), 0)
         })
+        frame.addView(result, FrameLayout.LayoutParams(MATCH_PARENT, WRAP_CONTENT, Gravity.BOTTOM).apply {
+            setMargins(dp(8), 0, dp(8), dp(108))
+        })
         actions.addView(no, LinearLayout.LayoutParams(WRAP_CONTENT, dp(36)).apply { marginEnd = dp(8) })
         actions.addView(use, LinearLayout.LayoutParams(WRAP_CONTENT, dp(36)))
         frame.addView(actions, FrameLayout.LayoutParams(WRAP_CONTENT, WRAP_CONTENT, Gravity.BOTTOM or Gravity.CENTER_HORIZONTAL).apply {
@@ -77,6 +87,14 @@ class FramerPanel(
 
     fun show(next: FramerState) {
         state = next
+        draw()
+    }
+
+    /** Shows the critique of the last shot for a few seconds. */
+    fun review(next: Pair<Review, String?>?) {
+        verdict = next ?: return
+        result.removeCallbacks(dismissVerdict)
+        result.postDelayed(dismissVerdict, 7000)
         draw()
     }
 
@@ -109,6 +127,19 @@ class FramerPanel(
         card.visibility = if (on && shown != null) View.VISIBLE else View.GONE
         if (shown != null && card.tag != shown.topic) fill(shown)
         card.tag = shown?.topic
+        badge.text = state.score?.toString() ?: "AI"
+
+        val last = verdict
+        result.visibility = if (on && shown == null && last != null) View.VISIBLE else View.GONE
+        if (last != null) {
+            val (review, progress) = last
+            result.text = listOfNotNull(
+                "Last shot: ${review.score}/100",
+                progress,
+                review.good.joinToString("\n") { "✓ $it" }.ifEmpty { null },
+                review.next?.let { "Next time: ${it.suggestion}" },
+            ).joinToString("\n")
+        }
 
         val offer = on && c!!.settings.mode != Mode.LEARN && (state.crop != null || state.straighten != 0f)
         actions.visibility = if (offer || (on && demo && state.crop != null) || (on && state.locked)) View.VISIBLE else View.GONE
@@ -135,6 +166,29 @@ class FramerPanel(
         })
     }
 
+    private fun lessons() {
+        val c = controller() ?: return
+        activity.sheet("Lessons") { dialog ->
+            val list = LinearLayout(activity).apply { orientation = LinearLayout.VERTICAL }
+            Teaching.lessons.forEach { lesson ->
+                val topic = lesson.topic
+                val count = c.settings.practised(topic)
+                val active = c.settings.practice == topic
+                val mark = if (count >= Teaching.GOAL) "  ✓" else if (active) "  · $count of ${Teaching.GOAL}" else ""
+                list.addView(activity.label(topic.title + mark, 17f).apply { setPadding(dp(24), dp(14), dp(24), dp(4)) })
+                list.addView(activity.label(lesson.idea + "\nTry: " + lesson.exercise, 13f, Ui.MUTED).apply {
+                    setPadding(dp(24), 0, dp(24), 0)
+                })
+                list.addView(activity.sheetRow(if (active) "Stop practising" else "Practise this") {
+                    c.practise(if (active) null else topic)
+                    dialog.dismiss()
+                    changed()
+                })
+            }
+            addView(ScrollView(activity).apply { addView(list) }, LinearLayout.LayoutParams(MATCH_PARENT, activity.resources.displayMetrics.heightPixels * 2 / 3))
+        }
+    }
+
     private fun options() {
         val c = controller() ?: return
         activity.sheet("AI Framer") { dialog ->
@@ -150,6 +204,15 @@ class FramerPanel(
             Mode.values().forEach { m -> row("${m.title}: ${m.about}", c.settings.mode == m) { c.settings.mode = m } }
             title("Crop shape")
             Shape.values().forEach { s -> row(s.title, c.settings.shape == s) { c.settings.shape = s; c.reset() } }
+            title("Learn")
+            list.addView(activity.sheetRow("Lessons and practice") {
+                dialog.dismiss()
+                lessons()
+            })
+            row("Review each shot", c.settings.reviews) { c.settings.reviews = !c.settings.reviews }
+            title("Automatic")
+            row("Auto zoom to the subject", c.settings.autoZoom) { c.settings.autoZoom = !c.settings.autoZoom }
+            row("Auto level the framed copy", c.settings.autoLevel) { c.settings.autoLevel = !c.settings.autoLevel }
             title("Show")
             row("Subject outlines", c.settings.outlines) { c.settings.outlines = !c.settings.outlines }
             Topic.values().forEach { t ->

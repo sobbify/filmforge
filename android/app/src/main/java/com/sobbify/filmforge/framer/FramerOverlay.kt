@@ -65,6 +65,16 @@ class FramerOverlay(context: Context) : View(context) {
             canvas.drawRect(r, line)
         }
 
+        // Auto level: a reference line that shows the slope being taken out of the copy.
+        if (state.tilt != 0f) {
+            val turn = Math.toRadians(-state.tilt.toDouble() + state.degrees).toFloat()
+            val half = width * 0.18f
+            line.color = Ui.ACCENT
+            line.strokeWidth = unit * 1.5f
+            canvas.drawLine(width / 2f - cos(turn) * half, height / 2f - sin(turn) * half,
+                width / 2f + cos(turn) * half, height / 2f + sin(turn) * half, line)
+        }
+
         val tip = state.tip
         if (tip != null && subject != null && (demonstrate || (mode == Mode.LEARN && !familiar)) &&
             hypot(tip.moveX, tip.moveY) > 0.04f) {

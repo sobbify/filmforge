@@ -12,6 +12,14 @@ class Tracker {
         chosenByHand = false
     }
 
+    /** The zoom changed: move the followed subject with the picture instead of forgetting it. */
+    fun rescale(ratio: Float) {
+        current = current?.let { s ->
+            s.copy(box = AutoZoom.rescale(s.box, ratio), face = s.face?.let { AutoZoom.rescale(it, ratio) })
+        }
+        missed = 0
+    }
+
     /** The photographer tapped here: follow whatever is under the finger. */
     fun choose(x: Float, y: Float, seen: List<Subject>) {
         val hit = seen.filter { x in it.box.left..it.box.right && y in it.box.top..it.box.bottom }

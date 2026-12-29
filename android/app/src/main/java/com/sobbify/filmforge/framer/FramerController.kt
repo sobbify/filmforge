@@ -30,6 +30,9 @@ data class FramerState(
     val locked: Boolean = false,
     val straighten: Float = 0f,
     val note: String? = null,
+    val score: Int? = null,
+    /** How far the phone is rolled right now, when auto level will correct it. */
+    val tilt: Float = 0f,
 )
 
 /** A frame the photographer accepted, applied to a copy of the next photo. */
@@ -74,6 +77,15 @@ class FramerController(context: Context, val settings: FramerSettings, private v
     private var lock: Box? = null
     private var lockSubject: Box? = null
     private var lockRoll = 0f
+    private var lastScene: Scene? = null
+    private var zoomVotes = 0
+    private var zoomAfter = 0L
+
+    /** Current and largest zoom, kept up to date by the camera screen. */
+    var zoom = 1f
+    var maxZoom = 1f
+    /** Asked to move the lens. */
+    var onZoom: ((Float) -> Unit)? = null
 
     /** Level of the phone, from the gravity sensor. */
     private var gravity = floatArrayOf(0f, 9.8f, 0f)
@@ -85,6 +97,7 @@ class FramerController(context: Context, val settings: FramerSettings, private v
     fun start() {
         if (running) return
         running = true
+        coach.focus = settings.practice
         Topic.values().forEach { if (settings.muted(it)) coach.muted.add(it) else coach.muted.remove(it) }
         (sensors.getDefaultSensor(Sensor.TYPE_GRAVITY) ?: sensors.getDefaultSensor(Sensor.TYPE_ACCELEROMETER))
             ?.let { sensors.registerListener(this, it, SensorManager.SENSOR_DELAY_UI) }
@@ -105,6 +118,8 @@ class FramerController(context: Context, val settings: FramerSettings, private v
         suggestion = null
         lock = null
         lockSubject = null
+        lastScene = null
+        zoomVotes = 0
         state = FramerState(degrees)
         worker.execute {
             tracker.reset()
@@ -112,6 +127,69 @@ class FramerController(context: Context, val settings: FramerSettings, private v
             saliency = null
         }
         show(state)
+    }
+
+    /** The photographer set the zoom by hand: leave it alone for a while. */
+    fun holdZoom() {
+        zoomAfter = SystemClock.elapsedRealtime() + 12_000
+        reset()
+    }
+
+    /** The lens moved on our request. Keeps the subject, drops everything measured before. */
+    fun zoomed(ratio: Float) {
+        epoch++
+        lastScene = null
+        suggestion = null
+        coach.reset()
+        state = FramerState(degrees)
+        worker.execute {
+            tracker.rescale(ratio)
+            seen = emptyList()
+            saliency = null
+        }
+        nextAt = SystemClock.elapsedRealtime() + 350
+        show(state)
+    }
+
+    /** Level the saved copy by this much, or 0. Read at the moment of the shot. */
+    private fun autoTilt(front: Boolean): Float {
+        if (!settings.autoLevel) return 0f
+        val level = roll() ?: return 0f
+        // Beyond this a slant is taken to be on purpose.
+        if (abs(level) < 0.4f || abs(level) > 10f) return 0f
+        return if (front) -level else level
+    }
+
+    /** Critiques the shot just taken and counts it towards any practice. */
+    fun review(front: Boolean): Pair<Review, String?>? {
+        val seenNow = lastScene ?: return null
+        if (!running) return null
+        // Judge what was saved: the accepted crop and the levelled horizon.
+        val levelled = seenNow.copy(roll = if (autoTilt(front) != 0f) 0f else roll())
+        val kept = state.crop?.takeIf { state.locked }
+        val scene = if (kept == null) levelled else Teaching.cropped(levelled, kept)
+        var progress: String? = null
+        settings.practice?.let { topic ->
+            if (Teaching.passes(topic, scene)) {
+                val count = settings.practised(topic) + 1
+                settings.practised(topic, count)
+                progress = if (count >= Teaching.GOAL) {
+                    settings.practice = null
+                    coach.focus = null
+                    "${topic.title}: practice complete!"
+                } else "${topic.title}: $count of ${Teaching.GOAL}"
+            }
+        }
+        return Teaching.review(scene) to progress
+    }
+
+    fun practise(topic: Topic?) {
+        settings.practice = topic
+        coach.focus = topic
+        if (topic != null) {
+            settings.practised(topic, 0)
+            mute(topic, false)
+        }
     }
 
     fun release() {
@@ -251,6 +329,18 @@ class FramerController(context: Context, val settings: FramerSettings, private v
         }
         if (coach.update(advice.tips, now)) settings.save(coach.progress)
         val tip = coach.current
+        lastScene = scene
+
+        // Zoom only once several looks agree, and never under an accepted frame or a tapped finger.
+        if (settings.autoZoom && lock == null && now >= zoomAfter) {
+            val next = AutoZoom.target(scene, zoom, maxZoom)
+            zoomVotes = if (next == null) 0 else zoomVotes + 1
+            if (next != null && zoomVotes >= 3) {
+                zoomVotes = 0
+                zoomAfter = now + 3_000
+                onZoom?.invoke(next)
+            }
+        }
 
         // A suggestion moves only when the new one is clearly different and the old one has had its time.
         val wanted = advice.framing?.crop?.takeIf { now >= refusedUntil }
@@ -274,6 +364,8 @@ class FramerController(context: Context, val settings: FramerSettings, private v
         state = FramerState(
             turned, subject, scene.others, tip, locked ?: suggestion, locked != null,
             if (locked != null) lockRoll else straighten, model ?: advice.note,
+            Teaching.score(advice.tips).takeIf { scene.subject != null },
+            scene.roll?.takeIf { settings.autoLevel && abs(it) in 0.4f..10f } ?: 0f,
         )
         show(state)
     }
@@ -317,10 +409,12 @@ class FramerController(context: Context, val settings: FramerSettings, private v
 
     /** The accepted frame, in the saved photo's coordinates. */
     fun reframe(front: Boolean): Reframe? {
-        if (!running || !state.locked) return null
-        var crop = state.crop ?: return null
+        if (!running) return null
+        val tilt = autoTilt(front)
+        var crop = state.crop?.takeIf { state.locked }
+        if (crop == null) return if (tilt != 0f) Reframe(Box.FULL, tilt) else null
         // The viewfinder mirrors the front camera; the saved file does not.
         if (front) crop = Box(1 - crop.right, crop.top, 1 - crop.left, crop.bottom)
-        return Reframe(crop, state.straighten)
+        return Reframe(crop, if (settings.autoLevel) tilt else state.straighten)
     }
 }

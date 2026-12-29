@@ -37,6 +37,23 @@ class FramerSettings(context: Context) {
         get() = prefs.getBoolean("outlines", true)
         set(v) = prefs.edit().putBoolean("outlines", v).apply()
 
+    var autoZoom: Boolean
+        get() = prefs.getBoolean("auto_zoom", true)
+        set(v) = prefs.edit().putBoolean("auto_zoom", v).apply()
+    var autoLevel: Boolean
+        get() = prefs.getBoolean("auto_level", true)
+        set(v) = prefs.edit().putBoolean("auto_level", v).apply()
+    var reviews: Boolean
+        get() = prefs.getBoolean("reviews", true)
+        set(v) = prefs.edit().putBoolean("reviews", v).apply()
+
+    /** The topic being practised, if any. */
+    var practice: Topic?
+        get() = prefs.getString("practice", null)?.let { name -> Topic.values().firstOrNull { it.name == name } }
+        set(v) = prefs.edit().putString("practice", v?.name).apply()
+    fun practised(topic: Topic) = prefs.getInt("practised_${topic.name}", 0)
+    fun practised(topic: Topic, count: Int) = prefs.edit().putInt("practised_${topic.name}", count).apply()
+
     fun muted(topic: Topic) = prefs.getBoolean("mute_${topic.name}", false)
     fun mute(topic: Topic, v: Boolean) = prefs.edit().putBoolean("mute_${topic.name}", v).apply()
 

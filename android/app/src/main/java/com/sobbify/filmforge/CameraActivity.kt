@@ -511,10 +511,14 @@ class CameraActivity : Activity() {
         if (wanted && framer == null) framer = FramerController(this, framerSettings) { framerPanel.show(it) }
         val running = framer
         if (wanted && running != null) {
+            running.zoom = zoom
+            running.maxZoom = camera.maxZoom
+            running.onZoom = ::autoZoom
             running.degrees = deviceDegrees
             running.start()
             camera.setAnalyzer(running::offer)
         } else {
+            zoomRamp?.cancel()
             camera.setAnalyzer(null)
             running?.stop()
         }
@@ -693,10 +697,35 @@ class CameraActivity : Activity() {
     }
 
     private fun setZoomTo(value: Float) {
+        zoomRamp?.cancel()
         zoom = value.coerceIn(1f, camera.maxZoom)
         camera.setZoom(zoom)
         showZoom()
-        framer?.reset()
+        framer?.zoom = zoom
+        framer?.holdZoom()
+    }
+
+    private var zoomRamp: android.animation.ValueAnimator? = null
+
+    /** Glides to the zoom the framer asked for. */
+    private fun autoZoom(target: Float) {
+        if (busy || recording || videoMode) return
+        val from = zoom
+        val to = target.coerceIn(1f, camera.maxZoom)
+        zoomRamp?.cancel()
+        zoomRamp = android.animation.ValueAnimator.ofFloat(from, to).apply {
+            duration = 450
+            addUpdateListener {
+                val next = it.animatedValue as Float
+                val ratio = next / zoom
+                zoom = next
+                camera.setZoom(next)
+                showZoom()
+                framer?.zoom = next
+                framer?.zoomed(ratio)
+            }
+            start()
+        }
     }
 
     /** The ringed half of the zoom pill shows the exact zoom. */
@@ -726,10 +755,12 @@ class CameraActivity : Activity() {
     private fun attachGestures(view: ViewfinderOverlay) {
         val pinch = ScaleGestureDetector(this, object : ScaleGestureDetector.SimpleOnScaleGestureListener() {
             override fun onScale(detector: ScaleGestureDetector): Boolean {
+                zoomRamp?.cancel()
                 zoom = (zoom * detector.scaleFactor).coerceIn(1f, camera.maxZoom)
                 camera.setZoom(zoom)
                 showZoom()
-                framer?.reset()
+                framer?.zoom = zoom
+                framer?.holdZoom()
                 return true
             }
         })
@@ -872,7 +903,10 @@ class CameraActivity : Activity() {
 
     private fun onCameraReady() {
         busy = false
+        zoomRamp?.cancel()
         zoom = 1f
+        framer?.zoom = zoom
+        framer?.maxZoom = camera.maxZoom
         showZoom()
         flashButton.visibility = if (camera.hasFlash) View.VISIBLE else View.GONE
         flashTile.alpha = if (camera.hasFlash) 1f else 0.3f
@@ -932,11 +966,14 @@ class CameraActivity : Activity() {
             }
             countdown.value = 0
             val chosen = stock
+            zoomRamp?.cancel()
             val reframe = framer?.reframe(front)
+            val critique = if (framerSettings.enabled) framer?.review(front) else null
             camera.takePicture(deviceDegrees) { jpeg ->
                 busy = false
                 sound.play(MediaActionSound.SHUTTER_CLICK)
                 overlay.blink()
+                framerPanel.review(critique?.takeIf { framerSettings.reviews || it.second != null })
                 Lab.develop(this@CameraActivity, jpeg, chosen, exportSize, style, reframe)
                 if (Focus.active(this@CameraActivity)) announce("Held until focus ends")
             }
