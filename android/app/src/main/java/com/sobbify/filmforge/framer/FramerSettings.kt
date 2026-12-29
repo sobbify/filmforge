@@ -37,6 +37,9 @@ class FramerSettings(context: Context) {
         get() = prefs.getBoolean("outlines", true)
         set(v) = prefs.edit().putBoolean("outlines", v).apply()
 
+    var guided: Boolean
+        get() = prefs.getBoolean("guided", true)
+        set(v) = prefs.edit().putBoolean("guided", v).apply()
     var autoZoom: Boolean
         get() = prefs.getBoolean("auto_zoom", true)
         set(v) = prefs.edit().putBoolean("auto_zoom", v).apply()

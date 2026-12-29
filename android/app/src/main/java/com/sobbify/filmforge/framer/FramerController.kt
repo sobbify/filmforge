@@ -33,6 +33,7 @@ data class FramerState(
     val score: Int? = null,
     /** How far the phone is rolled right now, when auto level will correct it. */
     val tilt: Float = 0f,
+    val guidance: Guidance? = null,
 )
 
 /** A frame the photographer accepted, applied to a copy of the next photo. */
@@ -81,6 +82,10 @@ class FramerController(context: Context, val settings: FramerSettings, private v
     private var lockSubject: Box? = null
     private var lockRoll = 0f
     private var lastScene: Scene? = null
+    private val guide = Guide()
+    private var turnedAt = 0L
+    @Volatile private var frontCamera = false
+    private var frameAspect = 0.75f
     private var zoomVotes = 0
     private var zoomAfter = 0L
     /** The zoom the photographer chose, to go back to when the subject leaves. */
@@ -111,6 +116,8 @@ class FramerController(context: Context, val settings: FramerSettings, private v
         Topic.values().forEach { if (settings.muted(it)) coach.muted.add(it) else coach.muted.remove(it) }
         (sensors.getDefaultSensor(Sensor.TYPE_GRAVITY) ?: sensors.getDefaultSensor(Sensor.TYPE_ACCELEROMETER))
             ?.let { sensors.registerListener(this, it, SensorManager.SENSOR_DELAY_UI) }
+        sensors.getDefaultSensor(Sensor.TYPE_GYROSCOPE)
+            ?.let { sensors.registerListener(this, it, SensorManager.SENSOR_DELAY_GAME) }
     }
 
     fun stop() {
@@ -130,6 +137,7 @@ class FramerController(context: Context, val settings: FramerSettings, private v
         lockSubject = null
         lastScene = null
         zoomVotes = 0
+        guide.reset()
         state = FramerState(degrees)
         worker.execute {
             tracker.reset()
@@ -153,6 +161,7 @@ class FramerController(context: Context, val settings: FramerSettings, private v
         epoch++
         lastScene = null
         suggestion = null
+        guide.rescale(ratio)
         coach.reset()
         state = FramerState(degrees)
         worker.execute {
@@ -219,7 +228,25 @@ class FramerController(context: Context, val settings: FramerSettings, private v
         worker.shutdown()
     }
 
+    /** Carries the marker along with the hand between the model's looks, using the gyroscope. */
+    private fun turned(event: SensorEvent) {
+        val dt = (event.timestamp - turnedAt) / 1e9f
+        turnedAt = event.timestamp
+        val scene = lastScene ?: return
+        // The mirrored front picture is left to the model.
+        if (!running || frontCamera || dt <= 0f || dt > 0.1f || state.guidance == null) return
+        // Typical angles of view of a main camera in a 3:4 portrait picture, in radians.
+        val across = event.values[1] * dt / 0.93f * zoom
+        val down = event.values[0] * dt / 1.17f * zoom
+        val (x, y) = Upright.fromView(0.5f + across, 0.5f + down, state.degrees)
+        if (abs(across) + abs(down) < 0.002f) return
+        guide.nudge(x - 0.5f, y - 0.5f)
+        state = state.copy(guidance = guide.guidance(scene))
+        show(state)
+    }
+
     override fun onSensorChanged(event: SensorEvent) {
+        if (event.sensor.type == Sensor.TYPE_GYROSCOPE) return turned(event)
         for (i in 0..2) gravity[i] += (event.values[i] - gravity[i]) * 0.2f
         // The level line follows the hand at sensor speed, not at the model's.
         if (!running || !settings.autoLevel) return
@@ -246,6 +273,7 @@ class FramerController(context: Context, val settings: FramerSettings, private v
         if (!running || now < nextAt || !busy.compareAndSet(false, true)) return
         val turned = degrees
         val mine = epoch
+        frontCamera = front
         val picture = try {
             convert(image, sensorOrientation, front, turned)
         } catch (e: Exception) {
@@ -378,7 +406,7 @@ class FramerController(context: Context, val settings: FramerSettings, private v
                 zoomAfter = now + 3_000
                 onZoom?.invoke(ownZoom)
             }
-            val next = AutoZoom.target(scene, zoom, maxZoom)
+            val next = if (state.guidance?.step == Step.AIM) null else AutoZoom.target(scene, zoom, maxZoom)
             zoomVotes = if (next == null) 0 else zoomVotes + 1
             if (next != null && zoomVotes >= 3) {
                 zoomVotes = 0
@@ -411,6 +439,7 @@ class FramerController(context: Context, val settings: FramerSettings, private v
             if (locked != null) lockRoll else straighten, model ?: advice.note,
             Teaching.score(advice.tips).takeIf { scene.subject != null },
             scene.roll?.takeIf { settings.autoLevel && abs(it) in 0.4f..10f } ?: 0f,
+            if (settings.guided && lock == null) guide.update(scene, now) else null,
         )
         show(state)
     }

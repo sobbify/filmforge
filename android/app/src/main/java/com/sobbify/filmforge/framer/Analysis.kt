@@ -19,6 +19,14 @@ data class Look(
     val clutter: Float = 0f,
     /** Where strong slanted lines meet, if several agree. */
     val leadTo: Pair<Float, Float>? = null,
+    /** A small blown-out disc: the sun or a lamp. */
+    val sun: Pair<Float, Float>? = null,
+    /** Height of the line where the sky ends, if one is clear. */
+    val horizon: Float? = null,
+    /** True when that line is jagged, as rooftops and hills are. */
+    val skyline: Boolean = false,
+    /** How much is going on above it, 0..1. */
+    val skyDetail: Float = 0f,
 )
 
 object Analysis {
@@ -71,7 +79,59 @@ object Analysis {
             val r = ((rho / reach + 1) / 2 * bins).toInt().coerceIn(0, bins - 1)
             votes[a * bins + r]++
         }
-        return Look(mean, symmetry, if (around == 0) 0f else busy.toFloat() / around, meeting(votes, angles, bins, reach, w, h))
+        val edge = skyEdge(luma, w, h)
+        return Look(
+            mean, symmetry, if (around == 0) 0f else busy.toFloat() / around, meeting(votes, angles, bins, reach, w, h),
+            sun(luma, w, h), edge?.first, edge?.second ?: false, edge?.third ?: 0f,
+        )
+    }
+
+    /** The one small, nearly white, roughly round patch, if there is exactly that. */
+    private fun sun(luma: FloatArray, w: Int, h: Int): Pair<Float, Float>? {
+        var count = 0
+        var sx = 0
+        var sy = 0
+        var x1 = w
+        var x2 = 0
+        var y1 = h
+        var y2 = 0
+        for (y in 0 until h) for (x in 0 until w) if (luma[y * w + x] > 0.97f) {
+            count++
+            sx += x
+            sy += y
+            x1 = min(x1, x); x2 = max(x2, x); y1 = min(y1, y); y2 = max(y2, y)
+        }
+        if (count < 4 || count > w * h / 25) return null
+        val bw = x2 - x1 + 1
+        val bh = y2 - y1 + 1
+        // Scattered glints fill little of their box, strips of window are far from round.
+        if (count < bw * bh / 2 || bw > bh * 2 || bh > bw * 2) return null
+        return (sx.toFloat() / count + 0.5f) / w to (sy.toFloat() / count + 0.5f) / h
+    }
+
+    /**
+     * Walks down each column from a bright, smooth top to the first hard step.
+     * @return height of that line, whether it is jagged, and the detail above it.
+     */
+    private fun skyEdge(luma: FloatArray, w: Int, h: Int): Triple<Float, Boolean, Float>? {
+        val found = ArrayList<Int>()
+        for (x in 0 until w) {
+            if (luma[x] < 0.4f) continue
+            for (y in 2 until h - 2) {
+                if (abs(luma[(y + 2) * w + x] - luma[(y - 1) * w + x]) > 0.18f) {
+                    found.add(y + 1)
+                    break
+                }
+            }
+        }
+        if (found.size < w * 6 / 10) return null
+        val sorted = found.sorted()
+        val middle = sorted[sorted.size / 2]
+        val spread = (sorted[sorted.size * 3 / 4] - sorted[sorted.size / 4]).toFloat() / h
+        if (spread > 0.22f || middle < h / 8 || middle > h * 7 / 8) return null
+        var busy = 0
+        for (y in 1 until middle - 2) for (x in 1 until w) if (abs(luma[y * w + x] - luma[y * w + x - 1]) > 0.06f) busy++
+        return Triple(middle.toFloat() / h, spread > 0.04f, busy.toFloat() / (w * max(1, middle)))
     }
 
     /** The point where the strongest slanted lines cross, when at least three roughly agree. */

@@ -52,7 +52,8 @@ class FramerOverlay(context: Context) : View(context) {
         }
 
         // Learn mode leaves the frame alone until asked to show it.
-        val crop = state.crop?.takeIf { state.locked || demonstrate || (mode != Mode.LEARN && !(mode == Mode.HYBRID && familiar)) }
+        // One thing at a time: the guided target replaces the suggested frame.
+        val crop = state.crop?.takeIf { state.guidance == null }?.takeIf { state.locked || demonstrate || (mode != Mode.LEARN && !(mode == Mode.HYBRID && familiar)) }
         if (crop != null && crop != Box.FULL) {
             val r = rect(crop)
             outside.reset()
@@ -75,8 +76,21 @@ class FramerOverlay(context: Context) : View(context) {
                 width / 2f + cos(turn) * half, height / 2f + sin(turn) * half, line)
         }
 
+        state.guidance?.let { g ->
+            fun at(p: Pair<Float, Float>) = Upright.toViewX(p.first, p.second, state.degrees) * width to
+                Upright.toViewY(p.first, p.second, state.degrees) * height
+            val (tx, ty) = at(g.target)
+            val (ax, ay) = at(g.anchor)
+            val locked = g.step != Step.AIM
+            line.color = if (locked) Ui.ACCENT else Color.WHITE
+            line.strokeWidth = unit * if (locked) 3f else 2f
+            canvas.drawCircle(tx, ty, unit * 22, line)
+            canvas.drawCircle(ax, ay, unit * 6, line)
+            if (!locked) canvas.drawLine(ax, ay, tx, ty, line)
+        }
+
         val tip = state.tip
-        if (tip != null && subject != null && (demonstrate || (mode == Mode.LEARN && !familiar)) &&
+        if (tip != null && subject != null && state.guidance == null && (demonstrate || (mode == Mode.LEARN && !familiar)) &&
             hypot(tip.moveX, tip.moveY) > 0.04f) {
             val face = subject.face ?: subject.box
             val x = face.cx

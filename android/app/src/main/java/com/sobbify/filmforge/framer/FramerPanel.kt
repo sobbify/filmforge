@@ -90,6 +90,7 @@ class FramerPanel(
         draw()
     }
 
+    private var lastStep: Step? = null
     private var praiseUntil = 0L
 
     /** A small reward for fixing something: a tick under the finger and a word. */
@@ -139,6 +140,16 @@ class FramerPanel(
             chip.visibility = View.VISIBLE
             chip.text = "✓ Nicely fixed"
         }
+        val guidance = state.guidance
+        if (on && shown == null && guidance != null) {
+            chip.visibility = View.VISIBLE
+            chip.text = guidance.text
+            // A tick under the finger the moment it locks.
+            if (lastStep == Step.AIM && guidance.step != Step.AIM) {
+                chip.performHapticFeedback(android.view.HapticFeedbackConstants.CONTEXT_CLICK)
+            }
+        }
+        lastStep = guidance?.step
         card.visibility = if (on && shown != null) View.VISIBLE else View.GONE
         if (shown != null && card.tag != shown.topic) fill(shown)
         card.tag = shown?.topic
@@ -157,7 +168,7 @@ class FramerPanel(
         }
 
         val offer = on && c!!.settings.mode != Mode.LEARN && (state.crop != null || state.straighten != 0f)
-        actions.visibility = if (offer || (on && demo && state.crop != null) || (on && state.locked)) View.VISIBLE else View.GONE
+        actions.visibility = if (state.guidance != null) View.GONE else if (offer || (on && demo && state.crop != null) || (on && state.locked)) View.VISIBLE else View.GONE
         use.visibility = if (state.locked) View.GONE else View.VISIBLE
         use.text = if (state.crop == null) "Level it" else "Use frame"
         no.text = if (state.locked) "Framed copy on · Clear" else "No"
@@ -229,6 +240,7 @@ class FramerPanel(
             })
             row("Review each shot", c.settings.reviews) { c.settings.reviews = !c.settings.reviews }
             title("Automatic")
+            row("Guided shot: pick a target and walk me there", c.settings.guided) { c.settings.guided = !c.settings.guided; c.reset() }
             row("Auto zoom to the subject", c.settings.autoZoom) { c.settings.autoZoom = !c.settings.autoZoom }
             row("Auto level the framed copy", c.settings.autoLevel) { c.settings.autoLevel = !c.settings.autoLevel }
             title("Show")

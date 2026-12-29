@@ -2,6 +2,10 @@ package com.sobbify.filmforge
 
 import com.sobbify.filmforge.framer.AutoZoom
 import com.sobbify.filmforge.framer.Teaching
+import com.sobbify.filmforge.framer.Analysis
+import com.sobbify.filmforge.framer.Guide
+import com.sobbify.filmforge.framer.Picture
+import com.sobbify.filmforge.framer.Step
 import com.sobbify.filmforge.framer.Box
 import com.sobbify.filmforge.framer.Coach
 import com.sobbify.filmforge.framer.Composer
@@ -104,6 +108,33 @@ class FramerTest {
         val two = person(Box(0.6f, 0.42f, 0.82f, 0.9f))
         val crop = Composer.frame(scene(one).copy(others = listOf(two)), 1f)!!.crop
         for (p in listOf(one, two)) assertTrue(p.box.overlap(crop) > 0.95f * p.box.area)
+    }
+
+    @Test
+    fun theGuideLocksOnTheSunAndHoldsItsTarget() {
+        val guide = Guide()
+        val start = guide.update(scene(null, look = Look(sun = 0.8f to 0.3f)), 0)!!
+        assertEquals(Step.AIM, start.step)
+        assertTrue(start.text.startsWith("Turn right"))
+        val there = guide.update(scene(null, look = Look(sun = 0.5f to 0.5f)), 500)!!
+        assertEquals(start.target, there.target)
+        assertEquals(Step.SHOOT, there.step)
+    }
+
+    @Test
+    fun skylineAndSunAreFoundInThePicture() {
+        val w = 96
+        val h = 128
+        val pixels = IntArray(w * h) { i ->
+            val x = i % w
+            val y = i / w
+            val grey = if ((x - 70) * (x - 70) + (y - 30) * (y - 30) < 25) 255 else if (y < 80 + (x / 8 % 2) * 8) 180 else 40
+            (255 shl 24) or (grey shl 16) or (grey shl 8) or grey
+        }
+        val look = Analysis.look(Picture(w, h, pixels), null)
+        assertEquals(0.73f, look.sun!!.first, 0.03f)
+        assertEquals(0.66f, look.horizon!!, 0.07f)
+        assertTrue(look.skyline)
     }
 
     @Test
