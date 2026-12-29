@@ -49,6 +49,9 @@ class FramerController(context: Context, val settings: FramerSettings, private v
     private val main = Handler(Looper.getMainLooper())
     private val worker = Executors.newSingleThreadExecutor()
     private val busy = AtomicBoolean(false)
+    /** The slow model has its own thread, so it never holds up finding people. */
+    private val slow = Executors.newSingleThreadExecutor()
+    private val slowBusy = AtomicBoolean(false)
     private val sensors = app.getSystemService(SensorManager::class.java)
     private val power = app.getSystemService(PowerManager::class.java)
 
@@ -64,7 +67,7 @@ class FramerController(context: Context, val settings: FramerSettings, private v
     private var tried = false
     private val tracker = Tracker()
     private var pixels = IntArray(0)
-    private var saliency: Saliency? = null
+    @Volatile private var saliency: Saliency? = null
     private var saliencyAt = 0L
     private var seen: List<Subject> = emptyList()
 
@@ -132,6 +135,7 @@ class FramerController(context: Context, val settings: FramerSettings, private v
             tracker.reset()
             seen = emptyList()
             saliency = null
+            saliencyAt = 0
         }
         show(state)
     }
@@ -155,6 +159,7 @@ class FramerController(context: Context, val settings: FramerSettings, private v
             tracker.rescale(ratio)
             seen = emptyList()
             saliency = null
+            saliencyAt = 0
         }
         nextAt = SystemClock.elapsedRealtime() + 350
         show(state)
@@ -206,6 +211,8 @@ class FramerController(context: Context, val settings: FramerSettings, private v
     fun release() {
         stop()
         worker.execute {
+            slow.shutdown()
+            slow.awaitTermination(3, java.util.concurrent.TimeUnit.SECONDS)
             vision?.close()
             vision = null
         }
@@ -252,7 +259,7 @@ class FramerController(context: Context, val settings: FramerSettings, private v
             } finally {
                 val took = SystemClock.elapsedRealtime() - now
                 val hot = Build.VERSION.SDK_INT >= 29 && power.currentThermalStatus >= PowerManager.THERMAL_STATUS_MODERATE
-                nextAt = now + max(330L, took * 3 / 2) * (if (hot) 3 else 1)
+                nextAt = now + max(120L, took * 5 / 4) * (if (hot) 3 else 1)
                 busy.set(false)
             }
         }
@@ -308,10 +315,20 @@ class FramerController(context: Context, val settings: FramerSettings, private v
             try {
                 found = model.detect(picture)
                 val now = SystemClock.elapsedRealtime()
-                // The slowest model: refreshed now and then, or at once when nothing else was found.
-                if (saliency == null || now - saliencyAt > if (found.isEmpty()) 900 else 2500) {
-                    saliency = model.saliency(picture)
+                // The slowest model: refreshed in the background, more often when nothing else was found.
+                if (now - saliencyAt > (if (found.isEmpty()) 800 else 3000) && slowBusy.compareAndSet(false, true)) {
                     saliencyAt = now
+                    val copy = Picture(picture.width, picture.height, picture.pixels.copyOf())
+                    slow.execute {
+                        try {
+                            val map = model.saliency(copy)
+                            if (mine == epoch) saliency = map
+                        } catch (e: Throwable) {
+                            // Detection carries on without it.
+                        } finally {
+                            slowBusy.set(false)
+                        }
+                    }
                 }
                 regions = saliency?.let { Analysis.regions(it) }.orEmpty()
                 if (found.isEmpty()) {
@@ -373,7 +390,7 @@ class FramerController(context: Context, val settings: FramerSettings, private v
         // A suggestion moves only when the new one is clearly different and the old one has had its time.
         val wanted = advice.framing?.crop?.takeIf { now >= refusedUntil }
         val shown = suggestion
-        if (shown == null || (now - suggestedAt > 1500 && (wanted == null || wanted.iou(shown) < 0.85f))) {
+        if (shown == null || (now - suggestedAt > 800 && (wanted == null || wanted.iou(shown) < 0.85f))) {
             if (wanted != shown) suggestedAt = now
             suggestion = wanted
         }

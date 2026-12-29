@@ -108,9 +108,9 @@ object NanoDet {
 
 class Face(val box: Box, val facing: Float, val score: Float)
 
-/** YuNet face detector, 640 px, with five landmarks used to tell which way a head is turned. */
+/** YuNet face detector, 320 px, with five landmarks used to tell which way a head is turned. */
 object YuNet {
-    const val SIDE = 640
+    const val SIDE = 320
     val MEAN = floatArrayOf(0f, 0f, 0f)
     val STD = floatArrayOf(1f, 1f, 1f)
 
@@ -165,9 +165,9 @@ object YuNet {
     }
 }
 
-/** U²-Net-p, 320 px: a map of what stands out. */
+/** U²-Net-p, 224 px: a map of what stands out. */
 object U2Net {
-    const val SIDE = 320
+    const val SIDE = 224
     val MEAN = floatArrayOf(123.675f, 116.28f, 103.53f)
     val STD = floatArrayOf(58.395f, 57.12f, 57.375f)
     private const val GRID = 64

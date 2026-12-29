@@ -206,8 +206,9 @@ object Composer {
         val focusY = y(if (s.kind == Kind.PERSON) head.cy else box.cy)
         var total = 0f
 
-        val columns = if (symmetrical(scene, s)) floatArrayOf(0.5f) else floatArrayOf(1f / 3, 0.5f, 2f / 3)
-        val across = columns.minOf { abs(focusX - it) + if (it == 0.5f && !symmetrical(scene, s)) 0.04f else 0f }
+        // Something that fills the frame belongs in the middle; thirds are for smaller subjects.
+        val columns = if (symmetrical(scene, s) || box.width / crop.width > 0.55f) floatArrayOf(0.5f) else floatArrayOf(1f / 3, 0.5f, 2f / 3)
+        val across = columns.minOf { abs(focusX - it) + if (it == 0.5f && columns.size > 1) 0.04f else 0f }
         val rows = if (s.kind == Kind.PERSON) floatArrayOf(1f / 3, 0.42f) else floatArrayOf(1f / 3, 0.5f, 2f / 3)
         val down = rows.minOf { abs(focusY - it) }
         total -= across * 0.9f + down * 0.7f
@@ -256,7 +257,18 @@ object Composer {
 
     fun frame(scene: Scene, shape: Float?): Framing? {
         val whole = largest(scene.aspect, shape)
-        val s = scene.subject ?: return shape?.let { Framing(whole, 0f) }
+        val main = scene.subject ?: return shape?.let { Framing(whole, 0f) }
+        // Several people of similar size are one subject: frame the group, not whoever was picked.
+        val company = if (main.kind != Kind.PERSON) emptyList() else
+            scene.others.filter { it.kind == Kind.PERSON && it.box.area > main.box.area * 0.35f }
+        val s = if (company.isEmpty()) main else main.copy(
+            box = company.fold(main.box) { all, o ->
+                Box(min(all.left, o.box.left), min(all.top, o.box.top), max(all.right, o.box.right), max(all.bottom, o.box.bottom))
+            },
+            face = null, facing = 0f,
+        )
+        @Suppress("NAME_SHADOWING")
+        val scene = scene.copy(subject = s, others = scene.others - company.toSet())
         var best = whole
         var bestScore = -Float.MAX_VALUE
         var centred = whole

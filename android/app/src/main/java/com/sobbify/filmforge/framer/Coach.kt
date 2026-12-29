@@ -50,8 +50,8 @@ class Coach(val progress: Progress = Progress()) {
             if (again != null) {
                 goneAt = 0
                 shown = again
-                val urgent = live.firstOrNull { it.weight >= again.weight + 0.25f && now - since.getValue(it.topic) >= 1200 }
-                if (urgent != null && now - shownAt >= 2500) show(urgent, now)
+                val urgent = live.firstOrNull { it.weight >= again.weight + 0.25f && now - since.getValue(it.topic) >= 600 }
+                if (urgent != null && now - shownAt >= 1500) show(urgent, now)
             } else {
                 if (goneAt == 0L) goneAt = now
                 if (now - goneAt >= 1200) {
@@ -64,7 +64,7 @@ class Coach(val progress: Progress = Progress()) {
                 }
             }
         }
-        if (shown == null) live.firstOrNull { now - since.getValue(it.topic) >= 1200 }?.let { show(it, now) }
+        if (shown == null) live.firstOrNull { now - since.getValue(it.topic) >= 600 }?.let { show(it, now) }
         current = shown
         return solved
     }

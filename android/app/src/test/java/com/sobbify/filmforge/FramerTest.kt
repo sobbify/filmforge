@@ -99,6 +99,14 @@ class FramerTest {
     }
 
     @Test
+    fun aSuggestedFrameKeepsTheWholeGroup() {
+        val one = person(Box(0.12f, 0.4f, 0.34f, 0.9f))
+        val two = person(Box(0.6f, 0.42f, 0.82f, 0.9f))
+        val crop = Composer.frame(scene(one).copy(others = listOf(two)), 1f)!!.crop
+        for (p in listOf(one, two)) assertTrue(p.box.overlap(crop) > 0.95f * p.box.area)
+    }
+
+    @Test
     fun turningThePhoneRoundTrips() {
         for (degrees in listOf(0, 90, 180, 270)) {
             val (x, y) = Upright.fromView(0.2f, 0.7f, degrees)

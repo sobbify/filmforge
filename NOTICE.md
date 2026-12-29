@@ -38,4 +38,6 @@ The Android app's AI Framer bundles these models in `android/app/src/main/assets
 - YuNet face detector, MIT, copyright Shiqi Yu, from OpenCV Zoo.
 - U²-Net-p salient object model, Apache 2.0, by Xuebin Qin et al.
 
+YuNet and U²-Net-p are modified here: their fixed input sizes are reduced to 320 and 224 px.
+
 They run with ONNX Runtime (MIT, copyright Microsoft). Licence texts are in `android/app/src/main/assets/licenses/`.
