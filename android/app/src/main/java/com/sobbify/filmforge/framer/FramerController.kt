@@ -34,6 +34,7 @@ data class FramerState(
     /** How far the phone is rolled right now, when auto level will correct it. */
     val tilt: Float = 0f,
     val guidance: Guidance? = null,
+    val lines: List<Line> = emptyList(),
 )
 
 /** A frame the photographer accepted, applied to a copy of the next photo. */
@@ -83,6 +84,8 @@ class FramerController(context: Context, val settings: FramerSettings, private v
     private var lockRoll = 0f
     private var lastScene: Scene? = null
     private val guide = Guide()
+    private var heldLines: List<Line> = emptyList()
+    private var lineMisses = 0
     private var turnedAt = 0L
     /** Total picture shift the gyroscope has seen, in view fractions. */
     private var shiftX = 0f
@@ -141,6 +144,7 @@ class FramerController(context: Context, val settings: FramerSettings, private v
         lastScene = null
         zoomVotes = 0
         guide.reset()
+        heldLines = emptyList()
         state = FramerState(degrees)
         worker.execute {
             tracker.reset()
@@ -175,6 +179,15 @@ class FramerController(context: Context, val settings: FramerSettings, private v
         }
         nextAt = SystemClock.elapsedRealtime() + 350
         show(state)
+    }
+
+    /** One look without lines does not blink them off. */
+    private fun steady(found: List<Line>): List<Line> {
+        if (found.isNotEmpty()) {
+            heldLines = found
+            lineMisses = 0
+        } else if (++lineMisses > 2) heldLines = emptyList()
+        return heldLines
     }
 
     /** Level the saved copy by this much, or 0. Read at the moment of the shot. */
@@ -453,6 +466,7 @@ class FramerController(context: Context, val settings: FramerSettings, private v
                 val (mx, my) = Upright.fromView(0.5f + shiftX - wasX, 0.5f + shiftY - wasY, turned)
                 guide.update(scene, now, mx - 0.5f to my - 0.5f)
             } else null,
+            steady(scene.look.lines),
         )
         show(state)
     }

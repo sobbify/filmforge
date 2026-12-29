@@ -119,7 +119,7 @@ class FramerPanel(
     private fun draw() {
         val c = controller()
         val on = c != null && c.settings.enabled && !hidden
-        val tip = state.tip?.takeIf { on && (c!!.settings.mode != Mode.AUTO || it.topic == Topic.LEVEL || it.topic == Topic.LIGHT) }
+        val tip = state.tip?.takeIf { on }
         if (open != null && (!on || tip == null || tip.topic != open?.topic)) {
             // The advice was followed or went away.
             open = null
@@ -133,7 +133,6 @@ class FramerPanel(
         chip.visibility = if (on && shown == null && (tip != null || state.note != null)) View.VISIBLE else View.GONE
         chip.text = when {
             tip == null -> state.note.orEmpty()
-            c?.settings?.mode == Mode.LEARN && !c.progress().familiar(tip.topic) -> "${tip.short}. ${tip.noticed}"
             else -> tip.short
         }
         if (on && shown == null && android.os.SystemClock.elapsedRealtime() < praiseUntil) {
@@ -167,7 +166,7 @@ class FramerPanel(
             ).joinToString("\n")
         }
 
-        val offer = on && c!!.settings.mode != Mode.LEARN && (state.crop != null || state.straighten != 0f)
+        val offer = on && (state.crop != null || state.straighten != 0f)
         actions.visibility = if (state.guidance != null) View.GONE else if (offer || (on && demo && state.crop != null) || (on && state.locked)) View.VISIBLE else View.GONE
         use.visibility = if (state.locked) View.GONE else View.VISIBLE
         use.text = if (state.crop == null) "Level it" else "Use frame"
@@ -229,8 +228,6 @@ class FramerPanel(
                     changed()
                 })
             fun title(text: String) = list.addView(activity.label(text, 12f, Ui.MUTED).apply { setPadding(dp(24), dp(12), 0, dp(4)) })
-            title("Mode")
-            Mode.values().forEach { m -> row("${m.title}: ${m.about}", c.settings.mode == m) { c.settings.mode = m } }
             title("Crop shape")
             Shape.values().forEach { s -> row(s.title, c.settings.shape == s) { c.settings.shape = s; c.reset() } }
             title("Learn")

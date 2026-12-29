@@ -2,12 +2,6 @@ package com.sobbify.filmforge.framer
 
 import android.content.Context
 
-enum class Mode(val title: String, val about: String) {
-    HYBRID("Hybrid", "Suggests a frame and says why"),
-    AUTO("Autoframe", "Just suggests a frame"),
-    LEARN("Learn", "Explains, and leaves the framing to you"),
-}
-
 /** Crop shapes as width over height. [follows] turns with the phone. */
 enum class Shape(val title: String, val ratio: Float?, val follows: Boolean = false) {
     FULL("Full", null),
@@ -27,9 +21,6 @@ class FramerSettings(context: Context) {
     var enabled: Boolean
         get() = prefs.getBoolean("enabled", false)
         set(v) = prefs.edit().putBoolean("enabled", v).apply()
-    var mode: Mode
-        get() = Mode.values()[prefs.getInt("mode", 0).coerceIn(0, Mode.values().size - 1)]
-        set(v) = prefs.edit().putInt("mode", v.ordinal).apply()
     var shape: Shape
         get() = Shape.values()[prefs.getInt("shape", 0).coerceIn(0, Shape.values().size - 1)]
         set(v) = prefs.edit().putInt("shape", v.ordinal).apply()

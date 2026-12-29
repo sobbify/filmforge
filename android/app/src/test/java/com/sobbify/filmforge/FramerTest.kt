@@ -186,6 +186,14 @@ class FramerTest {
     }
 
     @Test
+    fun aLoneFaintDiagonalIsStillALine() {
+        val rail = picture { x, y -> if (y > 100 - x * 0.6f) 120 else 160 }
+        val look = Analysis.look(rail, null)
+        assertTrue(look.lines.isNotEmpty())
+        assertNull(look.leadTo)
+    }
+
+    @Test
     fun turningThePhoneRoundTrips() {
         for (degrees in listOf(0, 90, 180, 270)) {
             val (x, y) = Upright.fromView(0.2f, 0.7f, degrees)

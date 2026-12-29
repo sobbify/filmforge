@@ -74,7 +74,7 @@ object Analysis {
                 around++
                 if (strength > 0.14f) busy++
             }
-            if (strength > 0.12f) normals[i] = (atan2(gy, gx) + PI.toFloat()) % PI.toFloat()
+            if (strength > 0.10f) normals[i] = (atan2(gy, gx) + PI.toFloat()) % PI.toFloat()
         }
         val (lead, lines) = leading(normals, w, h)
         val edge = skyEdge(luma, w, h)
@@ -202,17 +202,17 @@ object Analysis {
         }
         val found = ArrayList<Straight>()
         for (i in votes.indices.sortedByDescending { votes[it] }) {
-            if (votes[i] < w / 6 || found.size == 6) break
+            if (votes[i] < w / 8 || found.size == 10) break
             val a = i / bins
             val degrees = (a + 0.5f) * 180 / angles
             // Level and upright lines do not lead the eye anywhere in particular.
-            if (degrees < 10 || degrees > 170 || abs(degrees - 90) < 10) continue
+            if (degrees < 6 || degrees > 174 || abs(degrees - 90) < 6) continue
             val rho = ((i % bins + 0.5f) / bins * 2 - 1) * reach
             if (found.any { abs(it.cos * cos[a] + it.sin * sin[a]) > 0.97f && abs(abs(it.rho) - abs(rho)) < 7 }) continue
             walk(normals, w, h, cos[a], sin[a], rho)?.let {
                 // A real line stands apart from its surroundings; texture is just as full beside it.
                 val beside = max(along(normals, w, h, cos[a], sin[a], rho - 5), along(normals, w, h, cos[a], sin[a], rho + 5))
-                if (along(normals, w, h, cos[a], sin[a], rho) > beside + 0.25f) {
+                if (along(normals, w, h, cos[a], sin[a], rho) > maxOf(beside + 0.25f, 0.5f)) {
                     found.add(Straight(cos[a], sin[a], rho, it.first, it.second))
                 }
             }
@@ -238,7 +238,8 @@ object Analysis {
                 bestLines = through
             }
         }
-        return best to bestLines.map { it.line }
+        // Every line that is really there is shown, whether or not it meets the others.
+        return best to found.map { it.line }
     }
 
     /** Whether there is an edge running this way at, or next to, step [k] of the line. */
@@ -294,7 +295,7 @@ object Analysis {
                 start = null
             }
         }
-        return ends?.takeIf { longest >= w / 5 }?.let { longest to it }
+        return ends?.takeIf { longest >= w / 6 }?.let { longest to it }
     }
 
     /** Connected areas of the saliency map, biggest first. */

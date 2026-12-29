@@ -18,7 +18,6 @@ import kotlin.math.sin
 class FramerOverlay(context: Context) : View(context) {
     private var state = FramerState()
     private var outlines = true
-    private var mode = Mode.HYBRID
     private var familiar = false
     private var demonstrate = false
     private val line = Paint(Paint.ANTI_ALIAS_FLAG).apply { style = Paint.Style.STROKE }
@@ -30,7 +29,6 @@ class FramerOverlay(context: Context) : View(context) {
     fun show(next: FramerState, settings: FramerSettings, knows: Boolean, demo: Boolean) {
         state = next
         outlines = settings.outlines
-        mode = settings.mode
         familiar = knows
         demonstrate = demo
         invalidate()
@@ -53,9 +51,9 @@ class FramerOverlay(context: Context) : View(context) {
             for (other in state.others.take(3)) corners(canvas, rect(other.box), Color.argb(90, 255, 255, 255), unit)
         }
 
-        // Learn mode leaves the frame alone until asked to show it.
+        // Once a topic is familiar, the frame is only shown when asked for.
         // One thing at a time: the guided target replaces the suggested frame.
-        val crop = state.crop?.takeIf { state.guidance == null }?.takeIf { state.locked || demonstrate || (mode != Mode.LEARN && !(mode == Mode.HYBRID && familiar)) }
+        val crop = state.crop?.takeIf { state.guidance == null }?.takeIf { state.locked || demonstrate || !familiar }
         if (crop != null && crop != Box.FULL) {
             val r = rect(crop)
             outside.reset()
@@ -78,6 +76,20 @@ class FramerOverlay(context: Context) : View(context) {
                 width / 2f + cos(turn) * half, height / 2f + sin(turn) * half, line)
         }
 
+        // Leading lines, each with a soft dark edge so that it reads on bright scenes.
+        for (l in state.lines) {
+            val x1 = Upright.toViewX(l.x1, l.y1, state.degrees) * width
+            val y1 = Upright.toViewY(l.x1, l.y1, state.degrees) * height
+            val x2 = Upright.toViewX(l.x2, l.y2, state.degrees) * width
+            val y2 = Upright.toViewY(l.x2, l.y2, state.degrees) * height
+            line.color = Color.argb(90, 0, 0, 0)
+            line.strokeWidth = unit * 4
+            canvas.drawLine(x1, y1, x2, y2, line)
+            line.color = Ui.ACCENT
+            line.strokeWidth = unit * 2
+            canvas.drawLine(x1, y1, x2, y2, line)
+        }
+
         val g = state.guidance
         if (g == null) eased = null else {
             fun at(x: Float, y: Float) = Upright.toViewX(x, y, state.degrees) * width to
@@ -88,14 +100,6 @@ class FramerOverlay(context: Context) : View(context) {
             for (t in 1..2) {
                 canvas.drawLine(width * t / 3f, 0f, width * t / 3f, height.toFloat(), line)
                 canvas.drawLine(0f, height * t / 3f, width.toFloat(), height * t / 3f, line)
-            }
-            // The leading lines it found.
-            line.color = Color.argb(150, Color.red(Ui.ACCENT), Color.green(Ui.ACCENT), Color.blue(Ui.ACCENT))
-            line.strokeWidth = unit * 2
-            for (l in g.lines) {
-                val (x1, y1) = at(l.x1, l.y1)
-                val (x2, y2) = at(l.x2, l.y2)
-                canvas.drawLine(x1, y1, x2, y2, line)
             }
             val (tx, ty) = at(g.target.first, g.target.second)
             val (ax, ay) = at(g.anchor.first, g.anchor.second)
@@ -117,7 +121,7 @@ class FramerOverlay(context: Context) : View(context) {
         }
 
         val tip = state.tip
-        if (tip != null && subject != null && state.guidance == null && (demonstrate || (mode == Mode.LEARN && !familiar)) &&
+        if (tip != null && subject != null && state.guidance == null && demonstrate &&
             hypot(tip.moveX, tip.moveY) > 0.04f) {
             val face = subject.face ?: subject.box
             val x = face.cx
