@@ -34,7 +34,7 @@ class FramerPanel(
     private var hidden = false
 
     private fun dp(v: Int) = activity.dp(v)
-    private fun dim() = rounded(Color.argb(200, 20, 20, 20), 18)
+    private fun dim() = activity.rounded(Color.argb(200, 20, 20, 20), 18)
 
     private val badge = activity.label("AI", 12f).apply {
         gravity = Gravity.CENTER
@@ -50,7 +50,7 @@ class FramerPanel(
     private val card = LinearLayout(activity).apply {
         orientation = LinearLayout.VERTICAL
         isClickable = true
-        background = rounded(Color.argb(232, 20, 20, 20), 24)
+        background = activity.rounded(Color.argb(232, 20, 20, 20), 24)
         setPadding(dp(18), dp(14), dp(18), dp(10))
     }
     private val actions = LinearLayout(activity).apply { gravity = Gravity.CENTER }
