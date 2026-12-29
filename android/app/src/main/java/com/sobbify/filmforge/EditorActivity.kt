@@ -87,6 +87,10 @@ class EditorActivity : Activity() {
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        if (Focus.active(this)) {
+            android.widget.Toast.makeText(this, "No distractions is on. Pictures open later.", android.widget.Toast.LENGTH_SHORT).show()
+            return finish()
+        }
         var fromCamera = intent.getBooleanExtra(EXTRA_FROM_CAMERA, false)
         var opened = incomingUri()
         // Our own pictures carry their stock in the name. Edit the untouched original when there

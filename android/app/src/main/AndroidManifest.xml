@@ -43,6 +43,7 @@
             </intent-filter>
         </activity>
         <activity android:name=".GalleryActivity" android:screenOrientation="portrait" />
+        <receiver android:name=".FocusOver" android:exported="false" />
         <service android:name=".VideoService" android:exported="false" android:foregroundServiceType="dataSync" />
     </application>
 </manifest>

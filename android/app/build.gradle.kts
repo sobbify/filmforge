@@ -22,6 +22,9 @@ android {
         ndk { abiFilters += listOf("arm64-v8a", "armeabi-v7a", "x86_64") }
     }
 
+    // Compressed inside the APK: the model runtime would otherwise add tens of megabytes to the download.
+    packaging { jniLibs { useLegacyPackaging = true } }
+
     externalNativeBuild { cmake { path = file("src/main/cpp/CMakeLists.txt") } }
 
     signingConfigs {
@@ -48,5 +51,7 @@ android {
 }
 
 dependencies {
+    // Runs the AI Framer models on the phone.
+    implementation("com.microsoft.onnxruntime:onnxruntime-android:1.20.0")
     testImplementation("junit:junit:4.13.2")
 }

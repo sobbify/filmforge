@@ -1,0 +1,56 @@
+package com.sobbify.filmforge.framer
+
+import android.content.Context
+
+enum class Mode(val title: String, val about: String) {
+    HYBRID("Hybrid", "Suggests a frame and says why"),
+    AUTO("Autoframe", "Just suggests a frame"),
+    LEARN("Learn", "Explains, and leaves the framing to you"),
+}
+
+/** Crop shapes as width over height. [follows] turns with the phone. */
+enum class Shape(val title: String, val ratio: Float?, val follows: Boolean = false) {
+    FULL("Full", null),
+    SQUARE("1:1", 1f),
+    FOUR_THREE("4:3", 4f / 3, true),
+    THREE_TWO("3:2", 3f / 2, true),
+    WIDE("16:9", 16f / 9),
+    TALL("9:16", 9f / 16);
+
+    fun forPicture(aspect: Float): Float? = ratio?.let { if (follows && aspect < 1f) 1f / it else it }
+}
+
+/** Off until the photographer turns it on. */
+class FramerSettings(context: Context) {
+    private val prefs = context.getSharedPreferences("framer", Context.MODE_PRIVATE)
+
+    var enabled: Boolean
+        get() = prefs.getBoolean("enabled", false)
+        set(v) = prefs.edit().putBoolean("enabled", v).apply()
+    var mode: Mode
+        get() = Mode.values()[prefs.getInt("mode", 0).coerceIn(0, Mode.values().size - 1)]
+        set(v) = prefs.edit().putInt("mode", v.ordinal).apply()
+    var shape: Shape
+        get() = Shape.values()[prefs.getInt("shape", 0).coerceIn(0, Shape.values().size - 1)]
+        set(v) = prefs.edit().putInt("shape", v.ordinal).apply()
+    var outlines: Boolean
+        get() = prefs.getBoolean("outlines", true)
+        set(v) = prefs.edit().putBoolean("outlines", v).apply()
+
+    fun muted(topic: Topic) = prefs.getBoolean("mute_${topic.name}", false)
+    fun mute(topic: Topic, v: Boolean) = prefs.edit().putBoolean("mute_${topic.name}", v).apply()
+
+    fun load(progress: Progress) = Topic.values().forEach {
+        progress.shown[it] = prefs.getInt("shown_${it.name}", 0)
+        progress.solved[it] = prefs.getInt("solved_${it.name}", 0)
+    }
+
+    fun save(progress: Progress) {
+        val edit = prefs.edit()
+        Topic.values().forEach {
+            edit.putInt("shown_${it.name}", progress.shown[it] ?: 0)
+            edit.putInt("solved_${it.name}", progress.solved[it] ?: 0)
+        }
+        edit.apply()
+    }
+}

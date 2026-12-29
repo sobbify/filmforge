@@ -46,6 +46,10 @@ import com.sobbify.filmforge.Ui.rounded
 import com.sobbify.filmforge.Ui.springy
 import com.sobbify.filmforge.Ui.setContentInsideBars
 import com.sobbify.filmforge.Ui.slider
+import com.sobbify.filmforge.framer.FramerController
+import com.sobbify.filmforge.framer.FramerOverlay
+import com.sobbify.filmforge.framer.FramerPanel
+import com.sobbify.filmforge.framer.FramerSettings
 import java.util.concurrent.Executors
 import kotlin.math.abs
 import kotlin.math.roundToInt
@@ -61,6 +65,20 @@ class CameraActivity : Activity() {
     private lateinit var styleButton: ImageView
     private lateinit var styleCard: LinearLayout
     private val sound = MediaActionSound()
+    private val framerSettings by lazy { FramerSettings(this) }
+    private var framer: FramerController? = null
+    private lateinit var framerPanel: FramerPanel
+    private lateinit var framerTile: Ui.Tile
+    private lateinit var focusTile: Ui.Tile
+    private lateinit var focusPill: TextView
+    private lateinit var importButton: ImageView
+    private var focused = false
+    private val focusClock = object : Runnable {
+        override fun run() {
+            showFocus()
+            if (focused) main.postDelayed(this, 1000)
+        }
+    }
 
     private lateinit var camera: CameraController
     private lateinit var preview: LutPreviewView
@@ -129,7 +147,9 @@ class CameraActivity : Activity() {
     private val orientationListener by lazy {
         object : OrientationEventListener(this) {
             override fun onOrientationChanged(degrees: Int) {
-                if (degrees != ORIENTATION_UNKNOWN) deviceDegrees = ((degrees + 45) / 90 * 90) % 360
+                if (degrees == ORIENTATION_UNKNOWN) return
+                deviceDegrees = ((degrees + 45) / 90 * 90) % 360
+                framer?.degrees = deviceDegrees
             }
         }
     }
@@ -170,8 +190,10 @@ class CameraActivity : Activity() {
             addView(pill("Allow camera", Ui.PAPER, Ui.INK) { requestCamera() },
                 LinearLayout.LayoutParams(WRAP_CONTENT, dp(48)).apply { topMargin = dp(24) })
         }
+        val framerOverlay = FramerOverlay(this)
         val frame = ThreeByFour(this).apply {
             addView(preview)
+            addView(framerOverlay)
             addView(this@CameraActivity.overlay)
             addView(countdown)
             addView(notice)
@@ -220,6 +242,17 @@ class CameraActivity : Activity() {
             setMargins(dp(6), 0, dp(6), dp(58))
         })
 
+        framerPanel = FramerPanel(this, frame, framerOverlay, { framer }, ::applyFramer)
+        focusPill = label("", 12f).apply {
+            typeface = mono()
+            background = rounded(Color.argb(210, 20, 20, 20), 14)
+            setPadding(dp(10), dp(6), dp(10), dp(6))
+            visibility = View.GONE
+        }
+        frame.addView(focusPill, FrameLayout.LayoutParams(WRAP_CONTENT, WRAP_CONTENT, Gravity.TOP or Gravity.END).apply {
+            setMargins(0, dp(14), dp(12), 0)
+        })
+
         // The quick settings card, folded away until asked for.
         flashTile = Ui.Tile(this, R.drawable.ic_flash_off, "Flash").apply { setOnClickListener { cycleFlash() } }
         timerTile = Ui.Tile(this, R.drawable.ic_timer, "Timer").apply { setOnClickListener { cycleTimer() } }
@@ -241,7 +274,25 @@ class CameraActivity : Activity() {
                 addView(tile, LinearLayout.LayoutParams(0, dp(92), 1f))
             }
         }
-        photoTiles = tiles
+        framerTile = Ui.Tile(this, R.drawable.ic_tune, "AI Framer").apply {
+            setOnClickListener {
+                if (Focus.active(context)) return@setOnClickListener announce("Off while you focus")
+                framerSettings.enabled = !framerSettings.enabled
+                applyFramer()
+                announce(if (framerSettings.enabled) "AI Framer on" else "AI Framer off")
+                if (framerSettings.enabled) toggleQuick()
+            }
+        }
+        focusTile = Ui.Tile(this, R.drawable.ic_timer, "No distractions").apply { setOnClickListener { askFocus() } }
+        val extras = LinearLayout(this).apply {
+            addView(framerTile, LinearLayout.LayoutParams(0, dp(84), 1f))
+            addView(focusTile, LinearLayout.LayoutParams(0, dp(84), 1f))
+        }
+        photoTiles = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            addView(tiles)
+            addView(extras)
+        }
         fun tileRow() = LinearLayout(this).apply {
             showDividers = LinearLayout.SHOW_DIVIDER_MIDDLE
             setDividerDrawable(android.graphics.drawable.GradientDrawable().apply { setColor(Ui.LINE); setSize(dp(1), dp(1)) })
@@ -275,7 +326,7 @@ class CameraActivity : Activity() {
             isClickable = true // taps here must not reach the viewfinder
             background = rounded(Color.argb(225, 20, 20, 20), 28)
             setPadding(0, 0, 0, dp(8))
-            addView(tiles)
+            addView(photoTiles)
             addView(videoTiles)
             addView(exposureHolder)
         }
@@ -376,13 +427,18 @@ class CameraActivity : Activity() {
             background = circle(Ui.RAISED)
             clipToOutline = true
             contentDescription = "Gallery"
-            setOnClickListener { if (!recording) startActivity(Intent(context, GalleryActivity::class.java)) }
+            setOnClickListener {
+                if (recording) return@setOnClickListener
+                if (Focus.active(context)) toast(locked()) else startActivity(Intent(context, GalleryActivity::class.java))
+            }
             springy()
         }
         val import = icon(R.drawable.ic_open, "Import") {
             if (recording) return@icon
+            if (Focus.active(this)) return@icon toast(locked())
             if (videoMode) pickVideo() else openEditor(null)
         }
+        importButton = import
         val flip = icon(R.drawable.ic_flip, "Switch camera") {
             if (!recording) {
                 it.animate().rotationBy(180f).setDuration(220).start()
@@ -433,7 +489,10 @@ class CameraActivity : Activity() {
         setContentInsideBars(screen)
     }
 
-    private fun setVideoMode(video: Boolean) {
+    private fun setVideoMode(wanted: Boolean) {
+        // Videos are not held back, so No distractions is photos only.
+        val video = wanted && !Focus.active(this)
+        if (wanted && !video) toast("Photos only while you focus")
         videoMode = video
         prefs.edit().putBoolean("video", video).apply()
         modePhoto.background = if (video) null else rounded(Ui.RAISED, 17)
@@ -442,7 +501,61 @@ class CameraActivity : Activity() {
         videoTiles.visibility = if (video) View.VISIBLE else View.GONE
         timerButton.visibility = if (video) View.INVISIBLE else View.VISIBLE
         showShutter()
+        applyFramer()
         if (video && resumed) askForVideo()
+    }
+
+    /** Runs the assistant only when it is wanted: on, taking photos and not focusing. */
+    private fun applyFramer() {
+        val wanted = framerSettings.enabled && !videoMode && !Focus.active(this) && resumed
+        if (wanted && framer == null) framer = FramerController(this, framerSettings) { framerPanel.show(it) }
+        val running = framer
+        if (wanted && running != null) {
+            running.degrees = deviceDegrees
+            running.start()
+            camera.setAnalyzer(running::offer)
+        } else {
+            camera.setAnalyzer(null)
+            running?.stop()
+        }
+        framerTile.set(on = framerSettings.enabled && !Focus.active(this))
+        framerPanel.hide(!wanted || quick.visibility == View.VISIBLE || styleCard.visibility == View.VISIBLE)
+    }
+
+    private fun locked(): String {
+        val minutes = (Focus.remaining(this) + 59_999) / 60_000
+        return "No distractions: pictures open in $minutes min"
+    }
+
+    private fun askFocus() {
+        if (Focus.active(this)) return toast(locked())
+        if (recording || Lab.pending > 0) return toast("Wait for the current shot to finish")
+        sheet("No distractions for 1 hour?") { dialog ->
+            addView(label("You can't open pictures here. New shots are held privately and appear in your gallery afterwards. It can't be ended early, and uninstalling or clearing app data deletes held shots.", 14f, Ui.MUTED).apply {
+                setPadding(dp(24), 0, dp(24), dp(12))
+            })
+            addView(context.sheetRow("Start") {
+                dialog.dismiss()
+                Focus.start(context)
+                setVideoMode(false)
+                toggleQuick()
+                focusClock.run()
+            })
+            addView(context.sheetRow("Not now") { dialog.dismiss() })
+        }
+    }
+
+    private fun showFocus() {
+        val left = Focus.remaining(this)
+        val was = focused
+        focused = left > 0
+        focusPill.visibility = if (focused) View.VISIBLE else View.GONE
+        if (focused) focusPill.text = String.format("focus %d:%02d", left / 60_000, left / 1000 % 60)
+        focusTile.set(on = focused)
+        thumbnail.visibility = if (focused) View.INVISIBLE else View.VISIBLE
+        importButton.alpha = if (focused) 0.3f else 1f
+        if (was != focused) applyFramer()
+        if (was && !focused) Focus.release(this) { main.post { showLatest() } }
     }
 
     /** Sound and progress notifications, asked for once. Video works without either. */
@@ -558,6 +671,7 @@ class CameraActivity : Activity() {
         zooms.visibility = if (open) View.GONE else View.VISIBLE
         moreButton.setImageResource(if (open) R.drawable.ic_up else R.drawable.ic_down)
         if (open) quick.rise()
+        applyFramer()
     }
 
     private fun cycleTimer() {
@@ -582,6 +696,7 @@ class CameraActivity : Activity() {
         zoom = value.coerceIn(1f, camera.maxZoom)
         camera.setZoom(zoom)
         showZoom()
+        framer?.reset()
     }
 
     /** The ringed half of the zoom pill shows the exact zoom. */
@@ -614,6 +729,7 @@ class CameraActivity : Activity() {
                 zoom = (zoom * detector.scaleFactor).coerceIn(1f, camera.maxZoom)
                 camera.setZoom(zoom)
                 showZoom()
+                framer?.reset()
                 return true
             }
         })
@@ -648,6 +764,7 @@ class CameraActivity : Activity() {
                         abs(event.x - downX) < dp(12) && abs(event.y - downY) < dp(12)
                     if (tap) {
                         camera.focusAt(event.x / v.width, event.y / v.height)
+                        framer?.choose(event.x / v.width, event.y / v.height)
                         view.showFocus(event.x, event.y)
                     }
                 }
@@ -727,6 +844,7 @@ class CameraActivity : Activity() {
         styleCard.visibility = if (open) View.VISIBLE else View.GONE
         zooms.visibility = if (open) View.GONE else View.VISIBLE
         if (open) styleCard.rise()
+        applyFramer()
     }
 
     private fun hasPermission() = checkSelfPermission(Manifest.permission.CAMERA) == PackageManager.PERMISSION_GRANTED
@@ -789,6 +907,7 @@ class CameraActivity : Activity() {
     private fun flip() {
         if (busy) return
         front = !front
+        framer?.reset()
         openCamera()
     }
 
@@ -813,11 +932,13 @@ class CameraActivity : Activity() {
             }
             countdown.value = 0
             val chosen = stock
+            val reframe = framer?.reframe(front)
             camera.takePicture(deviceDegrees) { jpeg ->
                 busy = false
                 sound.play(MediaActionSound.SHUTTER_CLICK)
                 overlay.blink()
-                Lab.develop(this@CameraActivity, jpeg, chosen, exportSize, style)
+                Lab.develop(this@CameraActivity, jpeg, chosen, exportSize, style, reframe)
+                if (Focus.active(this@CameraActivity)) announce("Held until focus ends")
             }
         }
     }
@@ -874,6 +995,11 @@ class CameraActivity : Activity() {
         if (videoMode && hasPermission()) askForVideo()
         showVideoLab()
         showLab(null)
+        focused = false
+        focusClock.run()
+        Focus.release(this) { main.post { showLatest() } }
+        if (Focus.active(this) && videoMode) setVideoMode(false)
+        applyFramer()
         notice.visibility = if (hasPermission()) View.GONE else View.VISIBLE
         if (!hasPermission() && !askedPermission) requestCamera() else openCamera()
     }
@@ -886,6 +1012,9 @@ class CameraActivity : Activity() {
         }
         VideoLab.onChange = null
         resumed = false
+        main.removeCallbacks(focusClock)
+        framer?.stop()
+        camera.setAnalyzer(null)
         main.removeCallbacks(tick)
         countdown.value = 0
         busy = false
@@ -898,6 +1027,7 @@ class CameraActivity : Activity() {
     }
 
     override fun onDestroy() {
+        framer?.release()
         camera.release()
         tables.shutdown()
         sound.release()

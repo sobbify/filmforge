@@ -1,0 +1,100 @@
+package com.sobbify.filmforge.framer
+
+import android.content.Context
+import android.graphics.Canvas
+import android.graphics.Color
+import android.graphics.Paint
+import android.graphics.Path
+import android.graphics.RectF
+import android.view.View
+import com.sobbify.filmforge.Ui
+import com.sobbify.filmforge.Ui.dp
+import kotlin.math.atan2
+import kotlin.math.cos
+import kotlin.math.hypot
+import kotlin.math.sin
+
+/** Thin marks over the viewfinder: the subject, the suggested frame and which way to move. */
+class FramerOverlay(context: Context) : View(context) {
+    private var state = FramerState()
+    private var outlines = true
+    private var mode = Mode.HYBRID
+    private var familiar = false
+    private var demonstrate = false
+    private val line = Paint(Paint.ANTI_ALIAS_FLAG).apply { style = Paint.Style.STROKE }
+    private val shade = Paint().apply { color = Color.argb(110, 0, 0, 0) }
+    private val outside = Path()
+
+    fun show(next: FramerState, settings: FramerSettings, knows: Boolean, demo: Boolean) {
+        state = next
+        outlines = settings.outlines
+        mode = settings.mode
+        familiar = knows
+        demonstrate = demo
+        invalidate()
+    }
+
+    private fun rect(b: Box) = Upright.toView(b, state.degrees).let {
+        RectF(it.left * width, it.top * height, it.right * width, it.bottom * height)
+    }
+
+    override fun onDraw(canvas: Canvas) {
+        val unit = context.dp(1).toFloat()
+        val subject = state.subject
+        if (outlines && subject != null) {
+            corners(canvas, rect(subject.box), Color.argb(200, 255, 255, 255), unit * 1.5f)
+            subject.face?.let {
+                line.color = Color.argb(140, 255, 255, 255)
+                line.strokeWidth = unit
+                canvas.drawOval(rect(it), line)
+            }
+            for (other in state.others.take(3)) corners(canvas, rect(other.box), Color.argb(90, 255, 255, 255), unit)
+        }
+
+        // Learn mode leaves the frame alone until asked to show it.
+        val crop = state.crop?.takeIf { state.locked || demonstrate || (mode != Mode.LEARN && !(mode == Mode.HYBRID && familiar)) }
+        if (crop != null && crop != Box.FULL) {
+            val r = rect(crop)
+            outside.reset()
+            outside.fillType = Path.FillType.EVEN_ODD
+            outside.addRect(0f, 0f, width.toFloat(), height.toFloat(), Path.Direction.CW)
+            outside.addRect(r, Path.Direction.CW)
+            canvas.drawPath(outside, shade)
+            line.color = if (state.locked) Ui.ACCENT else Color.argb(220, 255, 255, 255)
+            line.strokeWidth = unit * if (state.locked) 2f else 1f
+            canvas.drawRect(r, line)
+        }
+
+        val tip = state.tip
+        if (tip != null && subject != null && (demonstrate || (mode == Mode.LEARN && !familiar)) &&
+            hypot(tip.moveX, tip.moveY) > 0.04f) {
+            val face = subject.face ?: subject.box
+            val x = face.cx
+            val y = face.cy
+            val x2 = (x + tip.moveX).coerceIn(0.03f, 0.97f)
+            val y2 = (y + tip.moveY).coerceIn(0.03f, 0.97f)
+            val ax = Upright.toViewX(x, y, state.degrees) * width
+            val ay = Upright.toViewY(x, y, state.degrees) * height
+            val bx = Upright.toViewX(x2, y2, state.degrees) * width
+            val by = Upright.toViewY(x2, y2, state.degrees) * height
+            line.color = Ui.ACCENT
+            line.strokeWidth = unit * 2
+            canvas.drawLine(ax, ay, bx, by, line)
+            val angle = atan2(by - ay, bx - ax)
+            for (side in listOf(-0.5f, 0.5f)) {
+                canvas.drawLine(bx, by, bx - cos(angle + side) * unit * 12, by - sin(angle + side) * unit * 12, line)
+            }
+            canvas.drawCircle(bx, by, unit * 16, line)
+        }
+    }
+
+    private fun corners(canvas: Canvas, r: RectF, color: Int, width: Float) {
+        line.color = color
+        line.strokeWidth = width
+        val l = minOf(context.dp(16).toFloat(), r.width() / 3, r.height() / 3)
+        for ((x, dx) in listOf(r.left to l, r.right to -l)) for ((y, dy) in listOf(r.top to l, r.bottom to -l)) {
+            canvas.drawLine(x, y, x + dx, y, line)
+            canvas.drawLine(x, y, x, y + dy, line)
+        }
+    }
+}

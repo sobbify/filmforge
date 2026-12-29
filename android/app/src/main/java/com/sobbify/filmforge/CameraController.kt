@@ -52,6 +52,9 @@ class CameraController(
     private var device: CameraDevice? = null
     private var session: CameraCaptureSession? = null
     private var reader: ImageReader? = null
+    private var frames: ImageReader? = null
+    private var analyzer: ((android.media.Image, Int, Boolean) -> Unit)? = null
+    private var analysing = false // whether the running session feeds [analyzer]
     private var surface: Surface? = null
     private var preview: CaptureRequest.Builder? = null
     private var characteristics: CameraCharacteristics? = null
@@ -114,6 +117,17 @@ class CameraController(
                 }, handler)
             }
 
+            // Small frames for the composition assistant, only streamed while it is on.
+            val small = largest4by3(map.getOutputSizes(ImageFormat.YUV_420_888), 640)
+            val sensorTurn = info.get(CameraCharacteristics.SENSOR_ORIENTATION) ?: 90
+            val mirrored = front
+            frames = ImageReader.newInstance(small.width, small.height, ImageFormat.YUV_420_888, 2).also { r ->
+                r.setOnImageAvailableListener({
+                    // The reader can be closed under this thread when the camera is switched.
+                    runCatching { it.acquireLatestImage()?.use { image -> analyzer?.invoke(image, sensorTurn, mirrored) } }
+                }, handler)
+            }
+
             manager.openCamera(id, object : CameraDevice.StateCallback() {
                 override fun onOpened(camera: CameraDevice) {
                     if (mine != generation) return camera.close()
@@ -143,31 +157,48 @@ class CameraController(
     private fun startSession(camera: CameraDevice, mine: Int, fresh: Boolean = true) {
         val previewSurface = surface ?: return
         val photos = reader ?: return
+        val extra = frames?.surface?.takeIf { analyzer != null }
         try {
             val callback = object : CameraCaptureSession.StateCallback() {
                 override fun onConfigured(configured: CameraCaptureSession) {
                     if (mine != generation) return
                     session = configured
+                    analysing = extra != null
                     preview = camera.createCaptureRequest(CameraDevice.TEMPLATE_PREVIEW).apply {
                         addTarget(previewSurface)
+                        extra?.let { addTarget(it) }
                         set(CaptureRequest.CONTROL_AF_MODE, CaptureRequest.CONTROL_AF_MODE_CONTINUOUS_PICTURE)
                     }
                     repeat()
                     // Returning from a recording keeps the zoom and exposure shown.
                     if (fresh) main.post { if (mine == generation) onReady() }
+                    // The assistant was switched while this session was being set up.
+                    if (analysing != (analyzer != null) && recorder == null) startSession(camera, mine, fresh = false)
                 }
-                override fun onConfigureFailed(failed: CameraCaptureSession) = report(mine, "Could not start the preview")
+                override fun onConfigureFailed(failed: CameraCaptureSession) {
+                    if (extra == null) return report(mine, "Could not start the preview")
+                    // This phone cannot run the extra stream. Carry on without the assistant.
+                    analyzer = null
+                    startSession(camera, mine, fresh)
+                }
             }
             camera.createCaptureSession(
                 SessionConfiguration(
                     SessionConfiguration.SESSION_REGULAR,
-                    listOf(OutputConfiguration(previewSurface), OutputConfiguration(photos.surface)),
+                    listOfNotNull(previewSurface, photos.surface, extra).map { OutputConfiguration(it) },
                     executor, callback,
                 ),
             )
         } catch (e: Exception) {
             report(mine, e.message ?: "Could not start the preview")
         }
+    }
+
+    /** Frames for analysis, delivered on the camera thread. Null stops them. */
+    fun setAnalyzer(next: ((android.media.Image, Int, Boolean) -> Unit)?) = handler.post {
+        analyzer = next
+        val camera = device ?: return@post
+        if (session != null && recorder == null && analysing != (next != null)) startSession(camera, generation, fresh = false)
     }
 
     private fun cropRegion(): Rect? {
@@ -497,6 +528,9 @@ class CameraController(
         device = null
         reader?.close()
         reader = null
+        frames?.close()
+        frames = null
+        analysing = false
         surface?.release()
         surface = null
     }

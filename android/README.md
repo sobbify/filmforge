@@ -27,6 +27,16 @@ pixels, so they appear once the photo is developed.
 Not in the app yet: RAW, Developer Mode tone curves, the shutter/reciprocity control and the
 grain microscope.
 
+## AI Framer and No distractions
+
+AI Framer is off until turned on from the camera's quick settings. Bundled models find people, faces and other
+subjects on the phone; written composition guidelines in `framer/Composer.kt` turn that into advice. It is not a
+model trained to judge taste. Frames are analysed in memory and never uploaded. Accepting a suggested frame saves
+a second, framed copy beside the whole photo. The model runtime sits behind `VisionModel`, so it can be swapped.
+
+No distractions locks pictures inside the app for an hour. New shots are kept in app-private storage and published
+afterwards. Uninstalling or clearing the app's data during that hour deletes them.
+
 ## Build it
 
 Open `android/` in Android Studio, or with the SDK and Gradle 8.11.1 installed:

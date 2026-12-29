@@ -48,7 +48,13 @@ class GalleryActivity : Activity() {
 
     override fun onResume() {
         super.onResume()
+        // Reached from a notification, say: the lock holds here too.
+        if (Focus.active(this)) {
+            android.widget.Toast.makeText(this, "No distractions is on. Pictures open later.", android.widget.Toast.LENGTH_SHORT).show()
+            return finish()
+        }
         reload()
+        Focus.release(this) { runOnUiThread { if (!isFinishing) reload() } }
     }
 
     private fun reload() {
