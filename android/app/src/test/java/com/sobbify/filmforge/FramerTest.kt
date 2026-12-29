@@ -111,14 +111,15 @@ class FramerTest {
     }
 
     @Test
-    fun theGuideLocksOnTheSunAndHoldsItsTarget() {
+    fun theGuidePicksTheNearestThirdAndFollowsAChangeOfMind() {
         val guide = Guide()
-        val start = guide.update(scene(null, look = Look(sun = 0.8f to 0.3f)), 0)!!
+        val start = guide.update(scene(null, look = Look(sun = 0.82f to 0.3f)), 0)!!
         assertEquals(Step.AIM, start.step)
-        assertTrue(start.text.startsWith("Turn right"))
-        val there = guide.update(scene(null, look = Look(sun = 0.5f to 0.5f)), 500)!!
-        assertEquals(start.target, there.target)
-        assertEquals(Step.SHOOT, there.step)
+        assertTrue(start.text.endsWith("right"))
+        assertEquals(2f / 3, start.target.first, 1e-4f)
+        val centred = guide.update(scene(null, look = Look(sun = 0.5f to 0.47f)), 500)!!
+        assertEquals(0.5f, centred.target.first, 1e-4f)
+        assertEquals(Step.SHOOT, centred.step)
     }
 
     @Test
@@ -135,6 +136,31 @@ class FramerTest {
         assertEquals(0.73f, look.sun!!.first, 0.03f)
         assertEquals(0.66f, look.horizon!!, 0.07f)
         assertTrue(look.skyline)
+    }
+
+    private fun picture(colour: (Int, Int) -> Int) = Picture(96, 128, IntArray(96 * 128) { i ->
+        val grey = colour(i % 96, i / 96)
+        (255 shl 24) or (grey shl 16) or (grey shl 8) or grey
+    })
+
+    @Test
+    fun theSidesOfARoadMeetAtTheirVanishingPoint() {
+        // Two edges running from the bottom corners to a point 40% down.
+        val road = picture { x, y -> if (y > 51 && kotlin.math.abs(x - 48) < (y - 51) * 0.55f) 60 else 170 }
+        val look = Analysis.look(road, null)
+        assertTrue(look.lines.size >= 2)
+        assertEquals(0.5f, look.leadTo!!.first, 0.08f)
+        assertEquals(0.4f, look.leadTo!!.second, 0.08f)
+    }
+
+    @Test
+    fun aPlainOrNoisyPictureHasNoSunAndNoLines() {
+        val random = java.util.Random(7)
+        for (p in listOf(picture { _, _ -> 250 }, picture { _, _ -> random.nextInt(200) })) {
+            val look = Analysis.look(p, null)
+            assertNull(look.sun)
+            assertNull(look.leadTo)
+        }
     }
 
     @Test

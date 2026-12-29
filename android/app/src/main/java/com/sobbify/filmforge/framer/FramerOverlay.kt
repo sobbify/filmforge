@@ -24,6 +24,8 @@ class FramerOverlay(context: Context) : View(context) {
     private val line = Paint(Paint.ANTI_ALIAS_FLAG).apply { style = Paint.Style.STROKE }
     private val shade = Paint().apply { color = Color.argb(110, 0, 0, 0) }
     private val outside = Path()
+    /** Where the marker and ring are drawn: they glide to their places. */
+    private var eased: FloatArray? = null
 
     fun show(next: FramerState, settings: FramerSettings, knows: Boolean, demo: Boolean) {
         state = next
@@ -76,17 +78,42 @@ class FramerOverlay(context: Context) : View(context) {
                 width / 2f + cos(turn) * half, height / 2f + sin(turn) * half, line)
         }
 
-        state.guidance?.let { g ->
-            fun at(p: Pair<Float, Float>) = Upright.toViewX(p.first, p.second, state.degrees) * width to
-                Upright.toViewY(p.first, p.second, state.degrees) * height
-            val (tx, ty) = at(g.target)
-            val (ax, ay) = at(g.anchor)
+        val g = state.guidance
+        if (g == null) eased = null else {
+            fun at(x: Float, y: Float) = Upright.toViewX(x, y, state.degrees) * width to
+                Upright.toViewY(x, y, state.degrees) * height
+            // Faint thirds, so the placement makes sense.
+            line.color = Color.argb(55, 255, 255, 255)
+            line.strokeWidth = unit
+            for (t in 1..2) {
+                canvas.drawLine(width * t / 3f, 0f, width * t / 3f, height.toFloat(), line)
+                canvas.drawLine(0f, height * t / 3f, width.toFloat(), height * t / 3f, line)
+            }
+            // The leading lines it found.
+            line.color = Color.argb(150, Color.red(Ui.ACCENT), Color.green(Ui.ACCENT), Color.blue(Ui.ACCENT))
+            line.strokeWidth = unit * 2
+            for (l in g.lines) {
+                val (x1, y1) = at(l.x1, l.y1)
+                val (x2, y2) = at(l.x2, l.y2)
+                canvas.drawLine(x1, y1, x2, y2, line)
+            }
+            val (tx, ty) = at(g.target.first, g.target.second)
+            val (ax, ay) = at(g.anchor.first, g.anchor.second)
+            val goal = floatArrayOf(ax, ay, tx, ty)
+            val now = eased ?: goal.copyOf().also { eased = it }
+            var moving = false
+            for (i in 0..3) {
+                now[i] += (goal[i] - now[i]) * 0.3f
+                if (kotlin.math.abs(goal[i] - now[i]) > 1f) moving = true
+            }
             val locked = g.step != Step.AIM
-            line.color = if (locked) Ui.ACCENT else Color.WHITE
-            line.strokeWidth = unit * if (locked) 3f else 2f
-            canvas.drawCircle(tx, ty, unit * 22, line)
-            canvas.drawCircle(ax, ay, unit * 6, line)
-            if (!locked) canvas.drawLine(ax, ay, tx, ty, line)
+            line.color = if (locked) Ui.ACCENT else Color.argb(220, 255, 255, 255)
+            line.strokeWidth = unit * if (locked) 3f else 1.5f
+            // The ring closes in as the marker arrives.
+            val away = hypot(now[0] - now[2], now[1] - now[3])
+            canvas.drawCircle(now[2], now[3], unit * 18 + minOf(away * 0.08f, unit * 14), line)
+            canvas.drawCircle(now[0], now[1], unit * 6, line)
+            if (moving) postInvalidateOnAnimation()
         }
 
         val tip = state.tip

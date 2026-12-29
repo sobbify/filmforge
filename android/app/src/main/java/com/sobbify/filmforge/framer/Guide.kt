@@ -11,16 +11,18 @@ data class Guidance(
     val text: String,
     val anchor: Pair<Float, Float>,
     val target: Pair<Float, Float>,
+    val lines: List<Line> = emptyList(),
 )
 
 /**
- * Picks one thing in any scene, decides where it belongs, and walks the photographer there one
- * step at a time. The target is chosen once and then held, so it does not run away as the phone moves.
+ * Picks one thing in any scene and offers it several good places. It heads for whichever the
+ * photographer is already closest to, and changes its mind when they clearly head for another.
  */
 class Guide {
     private var name: String? = null
     private var anchor = 0.5f to 0.5f
     private var target = 0.5f to 0.5f
+    private var places: List<Pair<Float, Float>> = emptyList()
     private var aimed = false
     private var lostSince = 0L
 
@@ -30,25 +32,33 @@ class Guide {
         lostSince = 0
     }
 
-    /** [to] is only worked out when a new target is needed. */
-    private class Found(val name: String, val at: Pair<Float, Float>, val to: () -> Pair<Float, Float>)
+    /** [places] is only worked out when a lock starts. The first entry wins a near tie. */
+    private class Found(val name: String, val at: Pair<Float, Float>, val places: () -> List<Pair<Float, Float>>)
+
+    private val thirds = listOf(1f / 3, 2f / 3)
 
     private fun find(scene: Scene): Found? {
         val s = scene.subject
         val sun = scene.look.sun
         val horizon = scene.look.horizon
-        // A named subject first, then the sun, then whatever stands out, then the horizon itself.
+        val lead = scene.look.leadTo
+        // A named subject, then the sun, then where lines lead, then what stands out, then the horizon.
         if (s != null && s.kind != Kind.SHAPE) return subject(scene, s)
-        if (sun != null) {
-            val y = if (horizon != null && horizon > sun.second) 0.4f else 0.5f
-            return Found("sun", sun) { 0.5f to y }
+        if (sun != null) return Found("sun", sun) {
+            val rows = if (horizon != null && horizon > sun.second) listOf(1f / 3, 0.45f) else listOf(1f / 3, 0.5f)
+            val columns = if (scene.look.symmetry > 0.72f) listOf(0.5f) else listOf(1f / 3, 2f / 3, 0.5f)
+            columns.flatMap { x -> rows.map { y -> x to y } }
         }
-        if (horizon != null) {
-            // Give the room to whichever half has more going on: the land, or else the sky.
-            val to = if (scene.look.skyDetail > 0.08f) 2f / 3 else 1f / 3
-            return Found("horizon", 0.5f to horizon) { 0.5f to to }
+        if (lead != null) return Found("vanishing point", lead) {
+            if (scene.look.symmetry > 0.72f) listOf(0.5f to lead.second.coerceIn(1f / 3, 2f / 3))
+            else thirds.flatMap { x -> thirds.map { y -> x to y } }
         }
         if (s != null) return subject(scene, s)
+        if (horizon != null) return Found("horizon", 0.5f to horizon) {
+            // Both third lines are good. List first the one that gives room to the busier half.
+            val rows = if (scene.look.skyDetail > 0.08f) listOf(2f / 3, 1f / 3) else listOf(1f / 3, 2f / 3)
+            rows.map { 0.5f to it }
+        }
         return null
     }
 
@@ -56,12 +66,26 @@ class Guide {
         val head = s.face ?: s.box
         val at = head.cx to head.cy
         return Found(if (s.kind == Kind.SHAPE) "subject" else s.name, at) {
-            // No better crop means it already sits well, so hold it where it is.
+            val list = ArrayList<Pair<Float, Float>>()
+            // What the composer prefers comes first.
             val crop = Composer.frame(scene, null)?.crop ?: Box.FULL
-            ((at.first - crop.left) / crop.width).coerceIn(0.15f, 0.85f) to
-                ((at.second - crop.top) / crop.height).coerceIn(0.15f, 0.85f)
+            list.add(((at.first - crop.left) / crop.width).coerceIn(0.15f, 0.85f) to
+                ((at.second - crop.top) / crop.height).coerceIn(0.15f, 0.85f))
+            // A turned head wants the space in front of it.
+            val columns = when {
+                s.facing > 0.3f -> listOf(1f / 3)
+                s.facing < -0.3f -> listOf(2f / 3)
+                s.box.width > 0.55f || scene.look.symmetry > 0.72f -> listOf(0.5f)
+                else -> thirds
+            }
+            val rows = if (s.face != null || s.kind == Kind.PERSON) listOf(1f / 3) else thirds
+            for (x in columns) for (y in rows) list.add(x to y)
+            list
         }
     }
+
+    private fun distance(a: Pair<Float, Float>, b: Pair<Float, Float>) =
+        hypot(if (name == "horizon") 0f else a.first - b.first, a.second - b.second)
 
     /** The phone turned between two looks: move the marker with it, in picture fractions. */
     fun nudge(dx: Float, dy: Float) {
@@ -73,53 +97,66 @@ class Guide {
         anchor = 0.5f + (anchor.first - 0.5f) * ratio to 0.5f + (anchor.second - 0.5f) * ratio
     }
 
-    fun update(scene: Scene, now: Long): Guidance? {
-        val found = find(scene)
+    /** @param moved how far the picture has shifted since [scene] was captured. */
+    fun update(scene: Scene, now: Long, moved: Pair<Float, Float> = 0f to 0f): Guidance? {
+        var found = find(scene)
         if (found == null || (name != null && found.name != name)) {
             if (lostSince == 0L) lostSince = now
-            // A missed frame or two keeps the lock. Longer than that and we start again.
-            if (now - lostSince < 1500) return guidance(scene)
+            // A missed look or two keeps the lock.
+            if (name != null && now - lostSince < 1500) return guidance(scene)
             reset()
         }
-        if (found == null) return null
+        found = found ?: return null
         lostSince = 0
+        val seen = (found.at.first + moved.first).coerceIn(0f, 1f) to (found.at.second + moved.second).coerceIn(0f, 1f)
         if (name == null) {
             name = found.name
-            target = found.to()
+            anchor = seen
+            places = found.places()
+            target = places.minBy { distance(anchor, it) + if (it == places.first()) 0f else 0.05f }
+        } else {
+            // Ease towards small corrections so the marker does not twitch; follow real jumps at once.
+            val t = if (hypot(seen.first - anchor.first, seen.second - anchor.second) > 0.15f) 1f else 0.5f
+            anchor = anchor.first + (seen.first - anchor.first) * t to anchor.second + (seen.second - anchor.second) * t
         }
-        anchor = found.at
         return guidance(scene)
     }
 
     /** The current instruction, worked out again from where the marker is now. */
     fun guidance(scene: Scene): Guidance? {
         val what = name ?: return null
-        val dx = target.first - anchor.first
-        // A horizon only cares about height.
-        val across = if (what == "horizon") 0f else dx
+        val nearest = places.minBy { distance(anchor, it) }
+        if (distance(anchor, nearest) < distance(anchor, target) - 0.1f) target = nearest
+        val across = if (what == "horizon") 0f else target.first - anchor.first
         val dy = target.second - anchor.second
         val off = hypot(across, dy)
-        // Easy to stay locked, a little harder to get there, so it does not chatter.
-        aimed = off < if (aimed) 0.1f else 0.055f
-        fun say(step: Step, text: String) = Guidance(step, text, anchor, target)
+        aimed = off < if (aimed) 0.13f else 0.08f
+        fun say(step: Step, text: String) = Guidance(step, text, anchor, target, scene.look.lines)
         if (!aimed) {
             // To move something right in the picture, the camera turns left.
-            val turn = if (abs(across) < 0.04f) null else if (across > 0) "left" else "right"
-            val tilt = if (abs(dy) < 0.04f) null else if (dy > 0) "up" else "down"
-            val words = listOfNotNull(turn?.let { "turn $it" }, tilt?.let { "tilt $it" }).joinToString(" and ")
-                .ifEmpty { "nudge it into the ring" }
-            return say(Step.AIM, "${words.replaceFirstChar { it.uppercase() }} to place the $what")
+            val turn = if (abs(across) < 0.05f) null else if (across > 0) "left" else "right"
+            val tilt = if (abs(dy) < 0.05f) null else if (dy > 0) "up" else "down"
+            val words = listOfNotNull(turn, tilt).joinToString(" and ").ifEmpty { "closer to the ring" }
+            val size = if (off < 0.18f) "A touch " else "Ease "
+            return say(Step.AIM, "$size$words")
         }
         val horizon = scene.look.horizon
-        if (what != "horizon" && horizon != null && abs(horizon - 0.5f) < 0.07f) {
+        if (what != "horizon" && horizon != null && abs(horizon - 0.5f) < 0.06f) {
             val line = if (scene.look.skyline) "buildings" else "horizon"
-            return say(Step.SURROUNDINGS,
-                "Locked. Shoot, or crouch or raise the phone to get the $line off the middle")
+            return say(Step.SURROUNDINGS, "Nice. Try the $line a little off the middle, or just shoot")
         }
         val roll = scene.roll
-        if (roll != null && abs(roll) in 1.3f..10f) {
-            return say(Step.LEVEL, "Locked. Now level: turn ${if (roll > 0) "anticlockwise" else "clockwise"}")
+        if (roll != null && abs(roll) in 1.8f..10f) {
+            return say(Step.LEVEL, "Nearly there: level it a touch ${if (roll > 0) "anticlockwise" else "clockwise"}")
         }
-        return say(Step.SHOOT, "Locked on the $what. Shoot")
+        val lead = scene.look.leadTo
+        return say(Step.SHOOT, when {
+            what == "vanishing point" -> "The lines lead the eye in. Shoot"
+            lead != null && hypot(lead.first - anchor.first, lead.second - anchor.second) < 0.18f ->
+                "The lines point right at the $what. Shoot"
+            lead != null -> "Good. Step sideways if you want the lines to meet the $what"
+            abs(target.first - 0.5f) > 0.1f && what != "horizon" -> "On the thirds. Shoot"
+            else -> "That's the frame. Shoot"
+        })
     }
 }

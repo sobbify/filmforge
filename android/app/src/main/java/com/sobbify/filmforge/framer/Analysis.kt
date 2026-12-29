@@ -8,6 +8,9 @@ import kotlin.math.min
 import kotlin.math.sqrt
 
 /** A standing-out area of the saliency map. */
+/** A straight line in the picture, as two ends in fractions. */
+data class Line(val x1: Float, val y1: Float, val x2: Float, val y2: Float)
+
 data class Region(val box: Box, val weight: Float, val cells: Int)
 
 /** Measurements taken from the pixels themselves. */
@@ -27,6 +30,8 @@ data class Look(
     val skyline: Boolean = false,
     /** How much is going on above it, 0..1. */
     val skyDetail: Float = 0f,
+    /** The lines that lead to [leadTo]. */
+    val lines: List<Line> = emptyList(),
 )
 
 object Analysis {
@@ -55,15 +60,13 @@ object Analysis {
 
         var busy = 0
         var around = 0
-        // Votes for lines through each edge pixel, grouped by angle and distance from the centre.
-        val angles = 36
-        val reach = sqrt((w * w + h * h).toFloat()) / 2
-        val bins = 48
-        val votes = IntArray(angles * bins)
+        // Which way each strong edge runs, for finding lines. Negative means no edge.
+        val normals = FloatArray(w * h) { -1f }
         for (y in 1 until h - 1) for (x in 1 until w - 1) {
             val i = y * w + x
-            val gx = luma[i + 1] - luma[i - 1]
-            val gy = luma[i + w] - luma[i - w]
+            // Sobel: steadier directions than plain differences.
+            val gx = (luma[i - w + 1] + 2 * luma[i + 1] + luma[i + w + 1] - luma[i - w - 1] - 2 * luma[i - 1] - luma[i + w - 1]) / 4
+            val gy = (luma[i + w - 1] + 2 * luma[i + w] + luma[i + w + 1] - luma[i - w - 1] - 2 * luma[i - w] - luma[i - w + 1]) / 4
             val strength = abs(gx) + abs(gy)
             val inside = subject != null && (x.toFloat() / w) in subject.left..subject.right &&
                 (y.toFloat() / h) in subject.top..subject.bottom
@@ -71,42 +74,84 @@ object Analysis {
                 around++
                 if (strength > 0.14f) busy++
             }
-            if (strength < 0.18f) continue
-            val normal = (atan2(gy, gx) + PI.toFloat()) % PI.toFloat()
-            val a = (normal / PI.toFloat() * angles).toInt().coerceAtMost(angles - 1)
-            val t = (a + 0.5f) / angles * PI.toFloat()
-            val rho = (x - w / 2f) * kotlin.math.cos(t) + (y - h / 2f) * kotlin.math.sin(t)
-            val r = ((rho / reach + 1) / 2 * bins).toInt().coerceIn(0, bins - 1)
-            votes[a * bins + r]++
+            if (strength > 0.12f) normals[i] = (atan2(gy, gx) + PI.toFloat()) % PI.toFloat()
         }
+        val (lead, lines) = leading(normals, w, h)
         val edge = skyEdge(luma, w, h)
         return Look(
-            mean, symmetry, if (around == 0) 0f else busy.toFloat() / around, meeting(votes, angles, bins, reach, w, h),
-            sun(luma, w, h), edge?.first, edge?.second ?: false, edge?.third ?: 0f,
+            mean, symmetry, if (around == 0) 0f else busy.toFloat() / around, lead,
+            sun(picture, luma, w, h), edge?.first, edge?.second ?: false, edge?.third ?: 0f, lines,
         )
     }
 
-    /** The one small, nearly white, roughly round patch, if there is exactly that. */
-    private fun sun(luma: FloatArray, w: Int, h: Int): Pair<Float, Float>? {
-        var count = 0
-        var sx = 0
-        var sy = 0
-        var x1 = w
-        var x2 = 0
-        var y1 = h
-        var y2 = 0
-        for (y in 0 until h) for (x in 0 until w) if (luma[y * w + x] > 0.97f) {
-            count++
-            sx += x
-            sy += y
-            x1 = min(x1, x); x2 = max(x2, x); y1 = min(y1, y); y2 = max(y2, y)
+    /**
+     * The sun: the best of the bright round patches. It has to be among the brightest things in
+     * view and clearly brighter than the ring around it, which a white wall or an open sky is not.
+     */
+    private fun sun(picture: Picture, luma: FloatArray, w: Int, h: Int): Pair<Float, Float>? {
+        // A low sun is often orange: bright in red, not in luminance.
+        val glow = FloatArray(w * h) { i ->
+            val p = picture.pixels[(i / w * picture.height / h) * picture.width + i % w * picture.width / w]
+            val red = ((p shr 16) and 255) / 255f
+            val green = ((p shr 8) and 255) / 255f
+            if (red > 0.95f && green > 0.55f) max(luma[i], (red + green) / 2 + 0.08f) else luma[i]
         }
-        if (count < 4 || count > w * h / 25) return null
-        val bw = x2 - x1 + 1
-        val bh = y2 - y1 + 1
-        // Scattered glints fill little of their box, strips of window are far from round.
-        if (count < bw * bh / 2 || bw > bh * 2 || bh > bw * 2) return null
-        return (sx.toFloat() / count + 0.5f) / w to (sy.toFloat() / count + 0.5f) / h
+        val top = glow.max()
+        if (top < 0.975f) return null
+        val limit = max(0.95f, top - 0.03f)
+        val seen = BooleanArray(w * h)
+        val stack = IntArray(w * h)
+        var best: Pair<Float, Float>? = null
+        var bestContrast = 0.22f
+        for (start in 0 until w * h) {
+            if (seen[start] || glow[start] < limit) continue
+            var depth = 0
+            stack[depth++] = start
+            seen[start] = true
+            var count = 0
+            var sx = 0
+            var sy = 0
+            var x1 = w
+            var x2 = 0
+            var y1 = h
+            var y2 = 0
+            while (depth > 0) {
+                val i = stack[--depth]
+                val x = i % w
+                val y = i / w
+                count++
+                sx += x
+                sy += y
+                x1 = min(x1, x); x2 = max(x2, x); y1 = min(y1, y); y2 = max(y2, y)
+                for (n in intArrayOf(if (x > 0) i - 1 else i, if (x < w - 1) i + 1 else i, i - w, i + w)) {
+                    if (n in 0 until w * h && !seen[n] && glow[n] >= limit) {
+                        seen[n] = true
+                        stack[depth++] = n
+                    }
+                }
+            }
+            val bw = x2 - x1 + 1
+            val bh = y2 - y1 + 1
+            // A setting sun may be half hidden, so wider than tall is allowed.
+            if (count < 4 || count > w * h / 20 || count < bw * bh / 2 || bw > bh * 3 || bh > bw * 2) continue
+            val pad = max(3, max(bw, bh) / 2)
+            var ring = 0f
+            var cells = 0
+            for (y in max(0, y1 - pad)..min(h - 1, y2 + pad)) for (x in max(0, x1 - pad)..min(w - 1, x2 + pad)) {
+                if (x in x1..x2 && y in y1..y2) continue
+                ring += glow[y * w + x]
+                cells++
+            }
+            if (cells == 0) continue
+            val cy = (sy.toFloat() / count + 0.5f) / h
+            // Higher in the picture is likelier sky than a reflection or a lamp on a table.
+            val contrast = glow[start] - ring / cells + (0.5f - cy) * 0.1f
+            if (contrast > bestContrast && cy < 0.72f) {
+                bestContrast = contrast
+                best = (sx.toFloat() / count + 0.5f) / w to cy
+            }
+        }
+        return best
     }
 
     /**
@@ -134,37 +179,122 @@ object Analysis {
         return Triple(middle.toFloat() / h, spread > 0.04f, busy.toFloat() / (w * max(1, middle)))
     }
 
-    /** The point where the strongest slanted lines cross, when at least three roughly agree. */
-    private fun meeting(votes: IntArray, angles: Int, bins: Int, reach: Float, w: Int, h: Int): Pair<Float, Float>? {
-        val lines = ArrayList<Pair<Float, Float>>() // angle of the normal, distance from centre
-        val order = votes.indices.sortedByDescending { votes[it] }
-        for (i in order) {
-            if (votes[i] < w / 4 || lines.size == 5) break
+    private class Straight(val cos: Float, val sin: Float, val rho: Float, val support: Int, val line: Line)
+
+    /** Slanted lines that are really there, and the point most of them run towards. */
+    private fun leading(normals: FloatArray, w: Int, h: Int): Pair<Pair<Float, Float>?, List<Line>> {
+        val angles = 90
+        val reach = sqrt((w * w + h * h).toFloat()) / 2
+        val bins = 80
+        val votes = IntArray(angles * bins)
+        val cos = FloatArray(angles) { kotlin.math.cos((it + 0.5f) / angles * PI.toFloat()) }
+        val sin = FloatArray(angles) { kotlin.math.sin((it + 0.5f) / angles * PI.toFloat()) }
+        for (i in normals.indices) {
+            val normal = normals[i]
+            if (normal < 0) continue
+            val own = (normal / PI.toFloat() * angles).toInt()
+            // Each edge votes only near its own direction, which keeps texture from inventing lines.
+            for (da in -2..2) {
+                val a = (own + da + angles) % angles
+                val rho = (i % w - w / 2f) * cos[a] + (i / w - h / 2f) * sin[a]
+                votes[a * bins + ((rho / reach + 1) / 2 * bins).toInt().coerceIn(0, bins - 1)]++
+            }
+        }
+        val found = ArrayList<Straight>()
+        for (i in votes.indices.sortedByDescending { votes[it] }) {
+            if (votes[i] < w / 6 || found.size == 6) break
             val a = i / bins
-            val t = (a + 0.5f) / angles * PI.toFloat()
-            val rho = ((i % bins + 0.5f) / bins * 2 - 1) * reach
-            val degrees = t * 180 / PI.toFloat()
+            val degrees = (a + 0.5f) * 180 / angles
             // Level and upright lines do not lead the eye anywhere in particular.
-            if (degrees < 12 || degrees > 168 || abs(degrees - 90) < 12) continue
-            if (lines.any { abs(it.first - t) < 0.3f && abs(it.second - rho) < 8 }) continue
-            lines.add(t to rho)
+            if (degrees < 10 || degrees > 170 || abs(degrees - 90) < 10) continue
+            val rho = ((i % bins + 0.5f) / bins * 2 - 1) * reach
+            if (found.any { abs(it.cos * cos[a] + it.sin * sin[a]) > 0.97f && abs(abs(it.rho) - abs(rho)) < 7 }) continue
+            walk(normals, w, h, cos[a], sin[a], rho)?.let {
+                // A real line stands apart from its surroundings; texture is just as full beside it.
+                val beside = max(along(normals, w, h, cos[a], sin[a], rho - 5), along(normals, w, h, cos[a], sin[a], rho + 5))
+                if (along(normals, w, h, cos[a], sin[a], rho) > beside + 0.25f) {
+                    found.add(Straight(cos[a], sin[a], rho, it.first, it.second))
+                }
+            }
         }
-        if (lines.size < 3) return null
-        val points = ArrayList<Pair<Float, Float>>()
-        for (i in lines.indices) for (j in i + 1 until lines.size) {
-            val (t1, r1) = lines[i]
-            val (t2, r2) = lines[j]
-            val d = kotlin.math.sin(t2 - t1)
-            if (abs(d) < 0.3f) continue
-            val x = (r1 * kotlin.math.sin(t2) - r2 * kotlin.math.sin(t1)) / d
-            val y = (r2 * kotlin.math.cos(t1) - r1 * kotlin.math.cos(t2)) / d
-            points.add((x + w / 2f) / w to (y + h / 2f) / h)
+        var best: Pair<Float, Float>? = null
+        var bestLines = emptyList<Straight>()
+        for (i in found.indices) for (j in i + 1 until found.size) {
+            val p = found[i]
+            val q = found[j]
+            val d = p.cos * q.sin - p.sin * q.cos
+            if (abs(d) < 0.25f) continue
+            val x = (p.rho * q.sin - q.rho * p.sin) / d
+            val y = (q.rho * p.cos - p.rho * q.cos) / d
+            val fx = x / w + 0.5f
+            val fy = y / h + 0.5f
+            if (fx !in 0.02f..0.98f || fy !in 0.02f..0.98f) continue
+            val through = found.filter { abs(x * it.cos + y * it.sin - it.rho) < 5 }
+            // Two lines count only when they close in from opposite slopes, as the sides of a road do.
+            val opposed = through.any { it.cos * it.sin > 0 } && through.any { it.cos * it.sin < 0 }
+            if (through.size < 3 && !opposed) continue
+            if (through.sumOf { it.support } > bestLines.sumOf { it.support }) {
+                best = fx to fy
+                bestLines = through
+            }
         }
-        return points.map { p -> p to points.filter { abs(it.first - p.first) < 0.12f && abs(it.second - p.second) < 0.12f } }
-            .maxByOrNull { it.second.size }
-            ?.takeIf { it.second.size >= 3 }
-            ?.let { (_, near) -> near.map { it.first }.average().toFloat() to near.map { it.second }.average().toFloat() }
-            ?.takeIf { it.first in 0f..1f && it.second in 0f..1f }
+        return best to bestLines.map { it.line }
+    }
+
+    /** Whether there is an edge running this way at, or next to, step [k] of the line. */
+    private fun onLine(normals: FloatArray, w: Int, h: Int, c: Float, s: Float, x: Float, y: Float): Boolean {
+        val steep = abs(c) > abs(s)
+        for (o in -1..1) {
+            val px = x.toInt() + if (steep) o else 0
+            val py = y.toInt() + if (steep) 0 else o
+            if (px !in 0 until w || py !in 0 until h) continue
+            val n = normals[py * w + px]
+            if (n >= 0 && abs(kotlin.math.cos(n) * c + kotlin.math.sin(n) * s) > 0.96f) return true
+        }
+        return false
+    }
+
+    /** Share of the line's length, where it crosses the picture, that has edges along it. */
+    private fun along(normals: FloatArray, w: Int, h: Int, c: Float, s: Float, rho: Float): Float {
+        val steep = abs(c) > abs(s)
+        var inside = 0
+        var hits = 0
+        for (k in 0 until if (steep) h else w) {
+            val x = if (steep) (rho - (k - h / 2f) * s) / c + w / 2f else k.toFloat()
+            val y = if (steep) k.toFloat() else (rho - (k - w / 2f) * c) / s + h / 2f
+            if (x < 0 || x >= w || y < 0 || y >= h) continue
+            inside++
+            if (onLine(normals, w, h, c, s, x, y)) hits++
+        }
+        return if (inside < w / 5) 0f else hits.toFloat() / inside
+    }
+
+    /** Follows a candidate across the picture and keeps it only if edges really lie along it. */
+    private fun walk(normals: FloatArray, w: Int, h: Int, c: Float, s: Float, rho: Float): Pair<Int, Line>? {
+        val steep = abs(c) > abs(s)
+        var run = 0
+        var gap = 0
+        var start: Pair<Float, Float>? = null
+        var longest = 0
+        var ends: Line? = null
+        for (k in 0 until if (steep) h else w) {
+            val x = if (steep) (rho - (k - h / 2f) * s) / c + w / 2f else k.toFloat()
+            val y = if (steep) k.toFloat() else (rho - (k - w / 2f) * c) / s + h / 2f
+            if (onLine(normals, w, h, c, s, x, y)) {
+                if (start == null) start = x to y
+                run++
+                gap = 0
+                if (run > longest) {
+                    longest = run
+                    val from = start
+                    ends = Line(from.first / w, from.second / h, x / w, y / h)
+                }
+            } else if (++gap > 4) {
+                run = 0
+                start = null
+            }
+        }
+        return ends?.takeIf { longest >= w / 5 }?.let { longest to it }
     }
 
     /** Connected areas of the saliency map, biggest first. */

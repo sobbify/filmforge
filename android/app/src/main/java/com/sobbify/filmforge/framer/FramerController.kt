@@ -84,6 +84,9 @@ class FramerController(context: Context, val settings: FramerSettings, private v
     private var lastScene: Scene? = null
     private val guide = Guide()
     private var turnedAt = 0L
+    /** Total picture shift the gyroscope has seen, in view fractions. */
+    private var shiftX = 0f
+    private var shiftY = 0f
     @Volatile private var frontCamera = false
     private var frameAspect = 0.75f
     private var zoomVotes = 0
@@ -240,6 +243,8 @@ class FramerController(context: Context, val settings: FramerSettings, private v
         val down = event.values[0] * dt / 1.17f * zoom
         val (x, y) = Upright.fromView(0.5f + across, 0.5f + down, state.degrees)
         if (abs(across) + abs(down) < 0.002f) return
+        shiftX += across
+        shiftY += down
         guide.nudge(x - 0.5f, y - 0.5f)
         state = state.copy(guidance = guide.guidance(scene))
         show(state)
@@ -274,6 +279,8 @@ class FramerController(context: Context, val settings: FramerSettings, private v
         val turned = degrees
         val mine = epoch
         frontCamera = front
+        val wasX = shiftX
+        val wasY = shiftY
         val picture = try {
             convert(image, sensorOrientation, front, turned)
         } catch (e: Exception) {
@@ -283,7 +290,7 @@ class FramerController(context: Context, val settings: FramerSettings, private v
         val level = roll()
         worker.execute {
             try {
-                analyse(picture, turned, level, front, mine)
+                analyse(picture, turned, level, front, mine, wasX, wasY)
             } finally {
                 val took = SystemClock.elapsedRealtime() - now
                 val hot = Build.VERSION.SDK_INT >= 29 && power.currentThermalStatus >= PowerManager.THERMAL_STATUS_MODERATE
@@ -330,7 +337,9 @@ class FramerController(context: Context, val settings: FramerSettings, private v
         return Picture(width, height, pixels)
     }
 
-    private fun analyse(picture: Picture, turned: Int, level: Float?, front: Boolean, mine: Int) {
+    private fun analyse(
+        picture: Picture, turned: Int, level: Float?, front: Boolean, mine: Int, wasX: Float, wasY: Float,
+    ) {
         if (!tried) {
             tried = true
             // A missing native library is an Error, not an Exception.
@@ -380,10 +389,10 @@ class FramerController(context: Context, val settings: FramerSettings, private v
         val straighten = if (level != null && advice.tips.any { it.topic == Topic.LEVEL }) {
             if (front) -level else level
         } else 0f
-        main.post { if (running && mine == epoch) publish(scene, advice, turned, straighten) }
+        main.post { if (running && mine == epoch) publish(scene, advice, turned, straighten, wasX, wasY) }
     }
 
-    private fun publish(scene: Scene, advice: Advice, turned: Int, straighten: Float) {
+    private fun publish(scene: Scene, advice: Advice, turned: Int, straighten: Float, wasX: Float, wasY: Float) {
         val now = SystemClock.elapsedRealtime()
         if (turned != state.degrees) {
             coach.reset()
@@ -439,7 +448,11 @@ class FramerController(context: Context, val settings: FramerSettings, private v
             if (locked != null) lockRoll else straighten, model ?: advice.note,
             Teaching.score(advice.tips).takeIf { scene.subject != null },
             scene.roll?.takeIf { settings.autoLevel && abs(it) in 0.4f..10f } ?: 0f,
-            if (settings.guided && lock == null) guide.update(scene, now) else null,
+            if (settings.guided && lock == null) {
+                // The look is a moment old: carry it forward by what the hand has done since.
+                val (mx, my) = Upright.fromView(0.5f + shiftX - wasX, 0.5f + shiftY - wasY, turned)
+                guide.update(scene, now, mx - 0.5f to my - 0.5f)
+            } else null,
         )
         show(state)
     }
