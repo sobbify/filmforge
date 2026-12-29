@@ -120,7 +120,7 @@ class CameraActivity : Activity() {
     private var recording = false
     private var recordedSeconds = 0
     private var videoRate = 24
-    private val fx = BooleanArray(4) // dust, scan lines, glitch, jitter
+    private val fx = BooleanArray(5) // dust, scan lines, glitch, jitter, rough
     private lateinit var photoTiles: LinearLayout
     private lateinit var videoTiles: LinearLayout
     private lateinit var modePhoto: TextView
@@ -128,9 +128,9 @@ class CameraActivity : Activity() {
     private lateinit var videoStatus: TextView
     private lateinit var recordTime: TextView
     private lateinit var shutterDot: View
-    private val fxNames = listOf("Dust", "Scan lines", "Glitch", "Jitter")
+    private val fxNames = listOf("Dust", "Scan lines", "Glitch", "Jitter", "Rough")
     private val look get() = VideoLook(
-        if (fx[0]) 0.8f else 0f, if (fx[1]) 0.7f else 0f, if (fx[2]) 0.7f else 0f, if (fx[3]) 0.8f else 0f, videoRate, style,
+        if (fx[0]) 0.8f else 0f, if (fx[1]) 0.7f else 0f, if (fx[2]) 0.7f else 0f, if (fx[3]) 0.8f else 0f, videoRate, style, fx[4],
     )
     private val clock = object : Runnable {
         override fun run() {
@@ -160,7 +160,7 @@ class CameraActivity : Activity() {
         exportSize = prefs.getInt("size", 2048)
         videoRate = prefs.getInt("fps", 24)
         style = Style(prefs.getFloat("warmth", 0f), prefs.getFloat("tint", 0f), prefs.getFloat("colour", 0f))
-        fx.indices.forEach { fx[it] = prefs.getBoolean("fx$it", true) }
+        fx.indices.forEach { fx[it] = prefs.getBoolean("fx$it", it == 4) }
         camera = CameraController(this, ::onCameraReady) { message ->
             busy = false
             toast(message)
@@ -297,7 +297,7 @@ class CameraActivity : Activity() {
             showDividers = LinearLayout.SHOW_DIVIDER_MIDDLE
             setDividerDrawable(android.graphics.drawable.GradientDrawable().apply { setColor(Ui.LINE); setSize(dp(1), dp(1)) })
         }
-        val fxIcons = listOf(R.drawable.ic_grain, R.drawable.ic_tune, R.drawable.ic_stack, R.drawable.ic_film)
+        val fxIcons = listOf(R.drawable.ic_grain, R.drawable.ic_tune, R.drawable.ic_stack, R.drawable.ic_film, R.drawable.ic_film)
         val effects = tileRow()
         fxNames.forEachIndexed { i, name ->
             effects.addView(Ui.Tile(this, fxIcons[i], name).apply {
