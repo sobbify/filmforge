@@ -72,6 +72,12 @@ class ZoomView(context: Context) : ImageView(context) {
         scaleType = ScaleType.MATRIX
     }
 
+    /** Back to showing the whole picture. */
+    fun fit() {
+        zoom = 1f
+        place()
+    }
+
     /** Scales by keeping the point under ([x], [y]) where it is. */
     private fun zoomTo(value: Float, x: Float, y: Float) {
         val next = value.coerceIn(1f, MAX_ZOOM)

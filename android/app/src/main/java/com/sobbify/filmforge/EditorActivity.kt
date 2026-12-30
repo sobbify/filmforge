@@ -21,6 +21,8 @@ import android.widget.LinearLayout
 import android.widget.ProgressBar
 import android.widget.TextView
 import android.widget.Toast
+import com.sobbify.filmforge.framer.OnnxVision
+import com.sobbify.filmforge.framer.Picture
 import com.sobbify.filmforge.Ui.choose
 import com.sobbify.filmforge.Ui.dp
 import com.sobbify.filmforge.Ui.icon
@@ -42,12 +44,13 @@ class EditorActivity : Activity() {
     /** In the order the picture passes through them. */
     private enum class Tab(val icon: Int) {
         CROP(R.drawable.ic_crop), PREP(R.drawable.ic_prep), FILM(R.drawable.ic_film),
-        ADJUST(R.drawable.ic_tune), CURVE(R.drawable.ic_curve)
+        ADJUST(R.drawable.ic_tune), COLOR(R.drawable.ic_saturation), CURVE(R.drawable.ic_curve)
     }
 
     /** Everything that decides what the picture looks like. */
     private data class Edit(val geometry: Geometry, val stock: Stock, val film: FilmSettings, val finishing: Finishing,
-                            val curve: List<Float> = Curve.IDENTITY, val prep: Prep = Prep())
+                            val curve: List<Float> = Curve.IDENTITY, val prep: Prep = Prep(),
+                            val color: ColorEdit = ColorEdit())
 
     private val main = Handler(Looper.getMainLooper())
     private val worker = Executors.newSingleThreadExecutor()
@@ -56,6 +59,11 @@ class EditorActivity : Activity() {
     private lateinit var cropView: CropView
     private lateinit var spinner: ProgressBar
     private lateinit var panel: LinearLayout
+    private lateinit var maskView: MaskView
+    private val colorPanel by lazy {
+        ColorPanel(this, { edit.color }, { change(edit.copy(color = it)); maskView.invalidate() }, ::photoHues,
+            { showTab(tab) }, ::photoPixels, ::maskThumbnail)
+    }
     private val tabChips = HashMap<Tab, ImageView>()
     private var toolScroll = 0
 
@@ -84,6 +92,8 @@ class EditorActivity : Activity() {
     // Touched by the worker thread only.
     private var developedKey: List<Any>? = null
     private var developed: Developed? = null
+    private var matteKey: List<Any>? = null
+    private var matte: Matte? = null
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
@@ -138,8 +148,10 @@ class EditorActivity : Activity() {
             visibility = View.GONE
             indeterminateTintList = android.content.res.ColorStateList.valueOf(Ui.TEXT)
         }
+        maskView = MaskView(this, { before }, { colorPanel }, { matte })
         val stage = FrameLayout(this).apply {
             addView(picture, FrameLayout.LayoutParams(MATCH_PARENT, MATCH_PARENT))
+            addView(maskView, FrameLayout.LayoutParams(MATCH_PARENT, MATCH_PARENT))
             addView(cropView, FrameLayout.LayoutParams(MATCH_PARENT, MATCH_PARENT))
             addView(spinner, FrameLayout.LayoutParams(dp(32), dp(32), Gravity.TOP or Gravity.END).apply {
                 setMargins(0, dp(12), dp(12), 0)
@@ -209,7 +221,14 @@ class EditorActivity : Activity() {
                     LinearLayout.LayoutParams(WRAP_CONTENT, dp(40)).apply { gravity = Gravity.CENTER_HORIZONTAL })
             }
             Tab.CROP -> cropPanel()
+            Tab.COLOR -> colorPanel.show(panel)
         }
+        // The colour tools need more room than the other tabs.
+        panel.layoutParams = panel.layoutParams.apply { height = dp(if (next == Tab.COLOR) 300 else 188) }
+        maskView.visibility = if (next == Tab.COLOR && (colorPanel.mask != null || colorPanel.picking)) View.VISIBLE else View.GONE
+        // Placing a mask needs the whole picture, unzoomed.
+        if (maskView.visibility == View.VISIBLE) picture.fit()
+        maskView.invalidate()
         showCropSource()
     }
 
@@ -460,7 +479,17 @@ class EditorActivity : Activity() {
                     developed = frame
                     developedKey = key
                 }
-                result = Curve.apply(Film.finish(frame, job.finishing), job.curve)
+                result = Film.finish(frame, job.finishing)
+                run {
+                    // Found as soon as a mask asks, so that it can be shown before it is adjusted.
+                    val needs = job.color.masks.any { it.kind == MaskKind.SUBJECT || it.kind == MaskKind.BACKGROUND }
+                    if (needs && matteKey != listOf(bitmap, job.geometry)) {
+                        matte = findSubject(original)
+                        matteKey = listOf(bitmap, job.geometry)
+                    }
+                    result = colour(result, job.color, matte)
+                }
+                result = Curve.apply(result!!, job.curve)
             } catch (e: OutOfMemoryError) {
                 error = "Not enough memory for this picture"
             } catch (e: Exception) {
@@ -473,12 +502,67 @@ class EditorActivity : Activity() {
                         before = original
                         after = it
                         picture.setImageBitmap(it)
+                        maskView.invalidate()
                     }
                     error?.let(::toast)
                 }
                 if (requested != null) render() else busy(false)
             }
         }
+    }
+
+    private fun colour(source: Bitmap, color: ColorEdit, subject: Matte?): Bitmap {
+        if (color.neutral) return source
+        val w = source.width
+        val h = source.height
+        val pixels = IntArray(w * h)
+        source.getPixels(pixels, 0, w, 0, 0, w, h)
+        ColorTools.apply(pixels, w, h, color, subject)
+        return Bitmap.createBitmap(pixels, w, h, Bitmap.Config.ARGB_8888)
+    }
+
+    /** Runs the subject model once. It takes a moment, so the answer is kept. */
+    private fun findSubject(source: Bitmap): Matte? {
+        val small = Bitmap.createScaledBitmap(source, 448, max(1, 448 * source.height / source.width), true)
+        val pixels = IntArray(small.width * small.height)
+        small.getPixels(pixels, 0, small.width, 0, 0, small.width, small.height)
+        val vision = OnnxVision(this)
+        return try {
+            vision.saliency(Picture(small.width, small.height, pixels))?.let { Matte(it.size, it.values) }
+        } finally {
+            vision.close()
+        }
+    }
+
+    private fun photoPixels(): IntArray {
+        val shown = before ?: return IntArray(0)
+        val small = Bitmap.createScaledBitmap(shown, 96, 96, true)
+        return IntArray(96 * 96).also { small.getPixels(it, 0, 96, 0, 0, 96, 96) }
+    }
+
+    /** The selection in black and white, as a small square. */
+    private fun maskThumbnail(mask: Mask): Bitmap? {
+        val pixels = photoPixels()
+        if (pixels.isEmpty()) return null
+        val aspect = before?.let { it.width.toFloat() / it.height } ?: 1f
+        val shades = IntArray(pixels.size) { i ->
+            val p = pixels[i]
+            val w = ColorTools.weight(mask, (i % 96 + 0.5f) / 96, (i / 96 + 0.5f) / 96, aspect,
+                ((p shr 16) and 255) / 255f, ((p shr 8) and 255) / 255f, (p and 255) / 255f, matte)
+            val v = (w * 255).toInt().coerceIn(0, 255)
+            (255 shl 24) or (v shl 16) or (v shl 8) or v
+        }
+        // Stretched back to the picture's shape, so the thumbnail crops like the photo does.
+        val square = Bitmap.createBitmap(shades, 96, 96, Bitmap.Config.ARGB_8888)
+        return Bitmap.createScaledBitmap(square, max(1, (96 * aspect).toInt()), 96, true)
+    }
+
+    private fun photoHues(): List<Float> {
+        val shown = after ?: before ?: return emptyList()
+        val small = Bitmap.createScaledBitmap(shown, 96, 96, true)
+        val pixels = IntArray(96 * 96)
+        small.getPixels(pixels, 0, 96, 0, 0, 96, 96)
+        return ColorTools.mainHues(pixels)
     }
 
     private fun chooseSize(share: Boolean) {
@@ -505,10 +589,13 @@ class EditorActivity : Activity() {
                 val decodeSide = min(8192, ceil(side / max(0.1f, max(crop.width, crop.height))).toInt())
                 val input = job.prep.apply(Photos.apply(Photos.decode(this, uri, decodeSide), job.geometry, side))
                 // One picture per chosen stock, each with that stock's own white balance default.
+                val subject = if (job.color.masks.any { it.kind == MaskKind.SUBJECT || it.kind == MaskKind.BACKGROUND })
+                    findSubject(input) else null
                 for (stock in stocks) {
                     val finishing = if (stocks.size == 1) job.finishing
                         else job.finishing.copy(autoWhiteBalance = stock.autoWhiteBalance)
-                    val result = Curve.apply(Film.finish(Film.develop(input, stock, job.film), finishing), job.curve)
+                    val developedOne = Film.finish(Film.develop(input, stock, job.film), finishing)
+                    val result = Curve.apply(colour(developedOne, job.color, subject), job.curve)
                     saved = Photos.save(this, result, Photos.newName(stock.id))
                 }
             } catch (e: OutOfMemoryError) {
