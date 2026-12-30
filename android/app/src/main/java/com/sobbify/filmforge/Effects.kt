@@ -9,32 +9,6 @@ import kotlin.math.min
 import kotlin.math.sin
 import kotlin.math.sqrt
 
-/** Three colours that the picture's brightness is mapped onto, as RGB without alpha. */
-data class GradientMap(val name: String = "Sepia", val dark: Int = 0x1b120c, val middle: Int = 0x8a6a4a,
-                       val light: Int = 0xf6ead2, val amount: Float = 0f) {
-    fun colours(other: GradientMap) = copy(name = other.name, dark = other.dark, middle = other.middle, light = other.light)
-
-    /** The colour for a brightness of [y], 0..1. */
-    fun at(y: Float, channel: Int): Float {
-        val shift = 16 - channel * 8
-        val a = ((if (y < 0.5f) dark else middle) shr shift) and 255
-        val b = ((if (y < 0.5f) middle else light) shr shift) and 255
-        val t = if (y < 0.5f) y * 2 else (y - 0.5f) * 2
-        return (a + (b - a) * t) / 255f
-    }
-
-    companion object {
-        val PRESETS = listOf(
-            GradientMap(),
-            GradientMap("Noir", 0x000000, 0x777777, 0xffffff),
-            GradientMap("Cyanotype", 0x071a3a, 0x2f6c9e, 0xe9f4f6),
-            GradientMap("Sunset", 0x21083d, 0xd9465a, 0xffd98a),
-            GradientMap("Forest", 0x0a1f17, 0x4d7a52, 0xeef0c9),
-            GradientMap("Neon", 0x14004a, 0xd100a8, 0x3ffbe0),
-        )
-    }
-}
-
 /** A printer's dot screen. [size] and [angle] are the dot spacing and the screen's turn. */
 data class Halftone(val amount: Float = 0f, val size: Float = 0.3f, val angle: Float = 45f, val colour: Boolean = false)
 

@@ -180,13 +180,6 @@ object ColorTools {
             add(grade.highlights, top)
             add(grade.global, 1f)
         }
-        val map = edit.map
-        if (map.amount > 0f) {
-            val y = luma(r, g, b).coerceIn(0f, 1f)
-            r += (map.at(y, 0) - r) * map.amount
-            g += (map.at(y, 1) - g) * map.amount
-            b += (map.at(y, 2) - b) * map.amount
-        }
         return floatArrayOf(r.coerceIn(0f, 1f), g.coerceIn(0f, 1f), b.coerceIn(0f, 1f))
     }
 
@@ -229,7 +222,7 @@ object ColorTools {
     fun apply(pixels: IntArray, width: Int, height: Int, edit: ColorEdit, matte: Matte?) {
         if (edit.neutral) return
         // The mixer and grade depend only on colour, so they are worked out once over a grid.
-        val table = if (edit.bands.all { it.neutral } && edit.grade.neutral && edit.map.amount == 0f) null else FloatArray(GRID * GRID * GRID * 3).also { t ->
+        val table = if (edit.bands.all { it.neutral } && edit.grade.neutral) null else FloatArray(GRID * GRID * GRID * 3).also { t ->
             var i = 0
             for (r in 0 until GRID) for (g in 0 until GRID) for (b in 0 until GRID) {
                 colour(edit, r / (GRID - 1f), g / (GRID - 1f), b / (GRID - 1f)).copyInto(t, i)
@@ -237,6 +230,9 @@ object ColorTools {
             }
         }
         val masks = edit.masks.filterNot { it.neutral }
+        // The gradient map is read per pixel from its own fine table: the colour grid would blur its stops.
+        val amount = edit.map.amount
+        val ramp = if (amount > 0f) edit.map.table() else null
         val cores = Runtime.getRuntime().availableProcessors().coerceIn(1, 8)
         val pool = Executors.newFixedThreadPool(cores)
         try {
@@ -250,6 +246,10 @@ object ColorTools {
                         rgb[1] = ((p shr 8) and 255) / 255f
                         rgb[2] = (p and 255) / 255f
                         if (table != null) lookup(table, rgb)
+                        if (ramp != null) {
+                            val c = ramp[(luma(rgb[0], rgb[1], rgb[2]) * (ramp.size - 1) + 0.5f).toInt().coerceIn(0, ramp.size - 1)]
+                            for (k in 0..2) rgb[k] += (((c shr (16 - k * 8)) and 255) / 255f - rgb[k]) * amount
+                        }
                         for (mask in masks) {
                             val w = weight(mask, (x + 0.5f) / width, (y + 0.5f) / height, width.toFloat() / height,
                                 rgb[0], rgb[1], rgb[2], matte)
