@@ -17,8 +17,8 @@ android {
         minSdk = 29
         targetSdk = 35
         // Literal values so F-Droid can read them. Bump both before tagging a release.
-        versionCode = 10005
-        versionName = "1.0.5"
+        versionCode = 10006
+        versionName = "1.0.6"
         ndk { abiFilters += listOf("arm64-v8a", "armeabi-v7a", "x86_64") }
     }
 

@@ -1,0 +1,4 @@
+New effects in the photo editor
+- Gradient maps with presets and your own colours
+- Halftone in one ink or colour print
+- Monochrome grain with amount, size and roughness
