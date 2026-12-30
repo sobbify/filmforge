@@ -7,6 +7,7 @@ import android.graphics.Bitmap
 import android.graphics.Canvas
 import android.graphics.Color
 import android.graphics.Paint
+import android.graphics.drawable.GradientDrawable
 import android.view.Gravity
 import android.view.MotionEvent
 import android.view.View
@@ -35,7 +36,7 @@ class ColorPanel(
     private val pixels: () -> IntArray,
     private val thumbnail: (Mask) -> Bitmap?,
 ) {
-    private enum class Page(val title: String) { MIXER("Mixer"), GRADE("Grading"), MASKS("Masks") }
+    private enum class Page(val title: String) { MIXER("Mixer"), GRADE("Grading"), MASKS("Masks"), EFFECTS("Effects") }
 
     private var page = Page.MIXER
     private var band = 0
@@ -117,6 +118,7 @@ class ColorPanel(
             Page.MIXER -> body.mixer()
             Page.GRADE -> body.grade()
             Page.MASKS -> body.masks()
+            Page.EFFECTS -> body.effects()
         }
         into.addView(ScrollView(activity).apply {
             addView(body)
@@ -240,6 +242,86 @@ class ColorPanel(
             write(read().copy(grade = Grade()))
             redraw()
         })))
+    }
+
+    private fun LinearLayout.title(text: String) = addView(context.label(text, 14f, Ui.TEXT).apply {
+        setPadding(activity.dp(20), activity.dp(12), 0, activity.dp(4))
+    })
+
+    private fun LinearLayout.effects() {
+        val edit = read()
+        val map = edit.map
+        fun setMap(change: (GradientMap) -> GradientMap) = write(read().let { it.copy(map = change(it.map)) })
+        fun setTone(change: (Halftone) -> Halftone) = write(read().let { it.copy(halftone = change(it.halftone)) })
+        fun setGrain(change: (Grain) -> Grain) = write(read().let { it.copy(grain = change(it.grain)) })
+
+        title("Gradient map")
+        addView(row(GradientMap.PRESETS.map { preset ->
+            chip(preset.name, map.amount > 0f && map.name == preset.name) {
+                setMap { it.colours(preset).copy(amount = if (it.amount == 0f) 1f else it.amount) }
+                redraw()
+            }.apply {
+                background = GradientDrawable(GradientDrawable.Orientation.LEFT_RIGHT,
+                    intArrayOf(opaque(preset.dark), opaque(preset.middle), opaque(preset.light))).apply {
+                    cornerRadius = activity.dp(18).toFloat()
+                    if (map.amount > 0f && map.name == preset.name) setStroke(activity.dp(3), Color.WHITE)
+                }
+                setTextColor(Color.WHITE)
+                setShadowLayer(4f, 0f, 0f, Color.BLACK)
+            }
+        }))
+        slide("Map strength", 0f, 1f, map.amount, 0f, plain) { v -> setMap { it.copy(amount = v) } }
+        addView(row(listOf("Shadows", "Middle", "Highlights").mapIndexed { i, name ->
+            chip("$name colour", false) { pickColour(name, listOf(map.dark, map.middle, map.light)[i]) { rgb ->
+                setMap {
+                    val next = when (i) { 0 -> it.copy(dark = rgb); 1 -> it.copy(middle = rgb); else -> it.copy(light = rgb) }
+                    next.copy(name = "Custom", amount = if (it.amount == 0f) 1f else it.amount)
+                }
+                redraw()
+            } }
+        }))
+
+        title("Halftone")
+        val tone = edit.halftone
+        addView(row(listOf(
+            chip("One ink", !tone.colour) { setTone { it.copy(colour = false) }; redraw() },
+            chip("Colour print", tone.colour) { setTone { it.copy(colour = true) }; redraw() },
+        )))
+        slide("Halftone", 0f, 1f, tone.amount, 0f, plain) { v -> setTone { it.copy(amount = v) } }
+        slide("Dot size", 0f, 1f, tone.size, 0.3f, plain) { v -> setTone { it.copy(size = v) } }
+        slide("Screen angle", 0f, 90f, tone.angle, 45f, plain) { v -> setTone { it.copy(angle = v) } }
+
+        title("Monochrome grain")
+        val grain = edit.grain
+        slide("Amount", 0f, 1f, grain.amount, 0f, plain) { v -> setGrain { it.copy(amount = v) } }
+        slide("Size", 0f, 1f, grain.size, 0.25f, plain) { v -> setGrain { it.copy(size = v) } }
+        slide("Roughness", 0f, 1f, grain.roughness, 0.5f, plain) { v -> setGrain { it.copy(roughness = v) } }
+        addView(row(listOf(chip("Reset effects", false) {
+            write(read().copy(map = GradientMap(), halftone = Halftone(), grain = Grain()))
+            redraw()
+        })))
+    }
+
+    private fun opaque(rgb: Int) = rgb or (0xff shl 24)
+
+    /** A wheel for hue and strength, with a slider for how light the colour is. */
+    private fun pickColour(name: String, start: Int, done: (Int) -> Unit) {
+        activity.sheet("$name colour") { dialog ->
+            val hsv = FloatArray(3).also { Color.colorToHSV(opaque(start), it) }
+            val sample = View(context)
+            fun paint() {
+                sample.background = activity.rounded(Color.HSVToColor(hsv), 16)
+            }
+            paint()
+            addView(ColorWheel(activity, hsv[0], hsv[1]) { h, s -> hsv[0] = h; hsv[1] = s; paint() },
+                LinearLayout.LayoutParams(MATCH_PARENT, activity.dp(200)))
+            slide("Lightness", 0f, 1f, hsv[2], hsv[2], darkToLight) { hsv[2] = it; paint() }
+            addView(sample, LinearLayout.LayoutParams(MATCH_PARENT, activity.dp(32)).apply {
+                setMargins(activity.dp(24), 0, activity.dp(24), activity.dp(8))
+            })
+            addView(activity.pill("Use", Ui.PAPER, Ui.INK) { dialog.dismiss(); done(Color.HSVToColor(hsv) and 0xffffff) },
+                LinearLayout.LayoutParams(MATCH_PARENT, activity.dp(44)))
+        }
     }
 
     private val icons = mapOf(

@@ -64,8 +64,10 @@ data class Mask(
     }
 }
 
-data class ColorEdit(val bands: List<Band> = DEFAULT_BANDS, val grade: Grade = Grade(), val masks: List<Mask> = emptyList()) {
-    val neutral get() = bands.all { it.neutral } && grade.neutral && masks.all { it.neutral }
+data class ColorEdit(val bands: List<Band> = DEFAULT_BANDS, val grade: Grade = Grade(), val masks: List<Mask> = emptyList(),
+                     val map: GradientMap = GradientMap(), val halftone: Halftone = Halftone(), val grain: Grain = Grain()) {
+    /** Nothing to do before the curve. Halftone and grain are applied after it. */
+    val neutral get() = bands.all { it.neutral } && grade.neutral && map.amount == 0f && masks.all { it.neutral }
 
     companion object {
         val DEFAULT_BANDS = listOf(
@@ -178,6 +180,13 @@ object ColorTools {
             add(grade.highlights, top)
             add(grade.global, 1f)
         }
+        val map = edit.map
+        if (map.amount > 0f) {
+            val y = luma(r, g, b).coerceIn(0f, 1f)
+            r += (map.at(y, 0) - r) * map.amount
+            g += (map.at(y, 1) - g) * map.amount
+            b += (map.at(y, 2) - b) * map.amount
+        }
         return floatArrayOf(r.coerceIn(0f, 1f), g.coerceIn(0f, 1f), b.coerceIn(0f, 1f))
     }
 
@@ -220,7 +229,7 @@ object ColorTools {
     fun apply(pixels: IntArray, width: Int, height: Int, edit: ColorEdit, matte: Matte?) {
         if (edit.neutral) return
         // The mixer and grade depend only on colour, so they are worked out once over a grid.
-        val table = if (edit.bands.all { it.neutral } && edit.grade.neutral) null else FloatArray(GRID * GRID * GRID * 3).also { t ->
+        val table = if (edit.bands.all { it.neutral } && edit.grade.neutral && edit.map.amount == 0f) null else FloatArray(GRID * GRID * GRID * 3).also { t ->
             var i = 0
             for (r in 0 until GRID) for (g in 0 until GRID) for (b in 0 until GRID) {
                 colour(edit, r / (GRID - 1f), g / (GRID - 1f), b / (GRID - 1f)).copyInto(t, i)
