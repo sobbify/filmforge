@@ -46,10 +46,12 @@ data class Mask(
     /** Turn of a linear mask in degrees; the hue or brightness a range mask picks. */
     val value: Float = 0f,
     val invert: Boolean = false,
+    /** Switched off without being thrown away. */
+    val off: Boolean = false,
     val dabs: List<Dab> = emptyList(),
     val exposure: Float = 0f, val contrast: Float = 0f, val saturation: Float = 0f, val warmth: Float = 0f,
 ) {
-    val neutral get() = exposure == 0f && contrast == 0f && saturation == 0f && warmth == 0f
+    val neutral get() = off || exposure == 0f && contrast == 0f && saturation == 0f && warmth == 0f
 
     companion object {
         fun new(kind: MaskKind) = when (kind) {
@@ -290,6 +292,21 @@ object ColorTools {
             val low = a + (bb - a) * fg
             rgb[c] = low + (cc + (d - cc) * fg - low) * fr
         }
+    }
+
+    /** How a picture spreads over brightness, or over hue weighted by how colourful it is. */
+    fun histogram(pixels: IntArray, hues: Boolean, size: Int = 48): FloatArray {
+        val bins = FloatArray(size)
+        for (p in pixels) {
+            val r = ((p shr 16) and 255) / 255f
+            val g = ((p shr 8) and 255) / 255f
+            val b = (p and 255) / 255f
+            if (hues) {
+                val chroma = maxOf(r, g, b) - minOf(r, g, b)
+                if (chroma > 0.08f) bins[min(size - 1, (hueOf(r, g, b) / 360 * size).toInt())] += chroma
+            } else bins[min(size - 1, (luma(r, g, b) * size).toInt())] += 1f
+        }
+        return bins
     }
 
     /** The colours a picture is mostly made of, as hues, strongest first. */

@@ -78,4 +78,13 @@ class ColorToolsTest {
         assertEquals(2, hues.size)
         assertEquals(225f, hues[0], 6f)
     }
+
+    @Test
+    fun aHiddenMaskDoesNothingAndTheHistogramCountsThePicture() {
+        val edit = ColorEdit(masks = listOf(Mask(MaskKind.LUMINANCE, size = 1f, value = 0.5f, exposure = 1f, off = true)))
+        assertEquals(grey, run(edit, grey)[0])
+        val bins = ColorTools.histogram(intArrayOf(grey, grey, -1), false)
+        assertEquals(3f, bins.sum(), 1e-4f)
+        assertTrue(ColorTools.histogram(intArrayOf(grey), true).all { it == 0f })
+    }
 }

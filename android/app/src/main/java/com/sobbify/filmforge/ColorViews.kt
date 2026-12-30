@@ -191,3 +191,103 @@ class ColorWheel(
         return true
     }
 }
+
+/**
+ * Picks a band of brightness or hue straight off the photo's own histogram. Drag an edge to widen
+ * it and the middle to move it. [centre] and [half] are fractions of the whole strip.
+ */
+@SuppressLint("ViewConstructor", "ClickableViewAccessibility")
+class RangeBar(
+    context: Context,
+    private val bins: FloatArray,
+    private var centre: Float,
+    private var half: Float,
+    private var soft: Float,
+    private val hues: Boolean,
+    private val changed: (Float, Float) -> Unit,
+) : View(context) {
+    private val paint = Paint(Paint.ANTI_ALIAS_FLAG)
+    private var part = 0
+    private var last = 0f
+
+    private fun dpf(v: Int) = context.dp(v).toFloat()
+    private val left get() = dpf(20)
+    private val span get() = width - dpf(40)
+
+    override fun onMeasure(widthSpec: Int, heightSpec: Int) =
+        setMeasuredDimension(MeasureSpec.getSize(widthSpec), context.dp(96))
+
+    /** How selected a place on the strip is, for drawing. Hue goes round, brightness does not. */
+    private fun chosen(at: Float): Float {
+        var d = abs(at - centre)
+        if (hues) d = min(d, 1 - d)
+        val edge = if (hues) soft * 40 / 360 else soft * 0.3f
+        return (1 - (d - half) / edge.coerceAtLeast(0.001f)).coerceIn(0f, 1f)
+    }
+
+    override fun onDraw(canvas: Canvas) {
+        val top = dpf(6)
+        val floor = height - dpf(22)
+        val tallest = (bins.maxOrNull() ?: 0f).coerceAtLeast(1e-6f)
+        val step = span / bins.size
+        for (i in bins.indices) {
+            val at = (i + 0.5f) / bins.size
+            val on = chosen(at)
+            val shade = if (hues) hueColour(at * 360) else (40 + at * 215).toInt().let { Color.rgb(it, it, it) }
+            paint.color = shade
+            paint.alpha = (60 + 195 * on).toInt()
+            // The square root keeps small groups visible beside a tall sky or shadow.
+            val tall = kotlin.math.sqrt(bins[i] / tallest) * (floor - top)
+            canvas.drawRect(left + i * step, floor - tall, left + (i + 1) * step - 1, floor, paint)
+            paint.alpha = 255
+            canvas.drawRect(left + i * step, floor + dpf(3), left + (i + 1) * step, floor + dpf(12), paint)
+        }
+        paint.color = Color.WHITE
+        for (edge in floatArrayOf(centre - half, centre + half)) {
+            val v = if (hues) (edge + 1) % 1 else edge.coerceIn(0f, 1f)
+            val x = left + v * span
+            canvas.drawRect(x - dpf(1), top, x + dpf(1), floor + dpf(12), paint)
+            canvas.drawCircle(x, floor + dpf(12), dpf(8), paint)
+        }
+    }
+
+    override fun onTouchEvent(event: MotionEvent): Boolean {
+        val at = ((event.x - left) / span).coerceIn(0f, 1f)
+        fun apart(a: Float, b: Float) = abs(a - b).let { if (hues) min(it, 1 - it) else it }
+        when (event.actionMasked) {
+            MotionEvent.ACTION_DOWN -> {
+                parent.requestDisallowInterceptTouchEvent(true)
+                val lower = if (hues) (centre - half + 1) % 1 else centre - half
+                val upper = if (hues) (centre + half) % 1 else centre + half
+                val near = 0.07f
+                // 1 the lower edge, 2 the upper edge, 0 the whole band.
+                part = when {
+                    apart(at, lower) < near && apart(at, lower) <= apart(at, upper) -> 1
+                    apart(at, upper) < near -> 2
+                    else -> 0
+                }
+                if (part == 0 && apart(at, centre) > half) centre = at
+                last = at
+            }
+            MotionEvent.ACTION_MOVE -> {
+                var moved = at - last
+                last = at
+                if (hues && abs(moved) > 0.5f) moved -= Math.signum(moved)
+                if (part == 0) {
+                    centre = if (hues) (centre + moved + 1) % 1 else (centre + moved).coerceIn(0f, 1f)
+                } else {
+                    // The other edge stays where it is.
+                    val grow = if (part == 2) moved else -moved
+                    val next = (half + grow / 2).coerceIn(0.02f, 0.5f)
+                    val shift = if (part == 2) next - half else half - next
+                    centre = if (hues) (centre + shift + 1) % 1 else centre + shift
+                    half = next
+                }
+            }
+            else -> return true
+        }
+        changed(centre, half)
+        invalidate()
+        return true
+    }
+}

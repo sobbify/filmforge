@@ -13,6 +13,7 @@ import android.view.View
 import android.view.ViewGroup.LayoutParams.MATCH_PARENT
 import android.view.ViewGroup.LayoutParams.WRAP_CONTENT
 import android.widget.HorizontalScrollView
+import android.widget.ImageView
 import android.widget.LinearLayout
 import android.widget.ScrollView
 import com.sobbify.filmforge.Ui.choose
@@ -31,6 +32,8 @@ class ColorPanel(
     private val write: (ColorEdit) -> Unit,
     private val hues: () -> List<Float>,
     private val redraw: () -> Unit,
+    private val pixels: () -> IntArray,
+    private val thumbnail: (Mask) -> Bitmap?,
 ) {
     private enum class Page(val title: String) { MIXER("Mixer"), GRADE("Grading"), MASKS("Masks") }
 
@@ -39,6 +42,8 @@ class ColorPanel(
     /** 0 is the three-way view, then one wheel for each tonal range. */
     private var range = 0
     private var chosen = 0
+    private var open = false
+    private var adjusting = false
     private var scrolled = 0
 
     /** True while the next tap on the photo picks a colour for the mixer. */
@@ -49,7 +54,7 @@ class ColorPanel(
         private set
 
     /** The mask being placed, if the mask page is open. */
-    val mask: Mask? get() = if (page == Page.MASKS) read().masks.getOrNull(chosen) else null
+    val mask: Mask? get() = if (page == Page.MASKS && open) read().masks.getOrNull(chosen) else null
 
     fun changeMask(next: Mask) {
         val edit = read()
@@ -237,72 +242,164 @@ class ColorPanel(
         })))
     }
 
+    private val icons = mapOf(
+        MaskKind.SUBJECT to "◉", MaskKind.BACKGROUND to "◎", MaskKind.LINEAR to "▤", MaskKind.RADIAL to "◯",
+        MaskKind.BRUSH to "✎", MaskKind.LUMINANCE to "◐", MaskKind.COLOUR to "◍",
+    )
+
+    /** The list of masks, or one mask opened up. */
     private fun LinearLayout.masks() {
         val edit = read()
         chosen = chosen.coerceIn(0, maxOf(0, edit.masks.lastIndex))
-        val list = edit.masks.mapIndexed { i, m ->
-            chip("${i + 1} ${m.kind.title}", i == chosen) { chosen = i; showTint = true; redraw() }
-        }
-        addView(row(listOf(chip("+ New", edit.masks.isEmpty()) { newMask() }) + list))
         val m = edit.masks.getOrNull(chosen)
-        if (m == null) {
-            addView(context.label("Edit just one part of the photo. Tap + New to begin.", 14f, Ui.MUTED).apply {
-                setPadding(activity.dp(20), activity.dp(16), activity.dp(20), 0)
+        if (!open || m == null) return maskList(edit.masks)
+        header(m)
+        if (adjusting) adjustPage(m) else selectPage(m)
+    }
+
+    private fun LinearLayout.maskList(masks: List<Mask>) {
+        masks.forEachIndexed { i, m ->
+            val card = LinearLayout(activity).apply {
+                gravity = Gravity.CENTER_VERTICAL
+                background = activity.rounded(Ui.SURFACE, 14)
+                setPadding(activity.dp(10), activity.dp(8), activity.dp(6), activity.dp(8))
+                addView(ImageView(context).apply {
+                    scaleType = ImageView.ScaleType.CENTER_CROP
+                    setImageBitmap(thumbnail(m))
+                }, LinearLayout.LayoutParams(activity.dp(48), activity.dp(48)))
+                addView(context.label("${m.kind.title} ${i + 1}" + if (m.off) "  (off)" else "", 15f).apply {
+                    setPadding(activity.dp(12), 0, 0, 0)
+                }, LinearLayout.LayoutParams(0, WRAP_CONTENT, 1f))
+                addView(chip(if (m.off) "Show" else "Hide", false) {
+                    chosen = i
+                    changeMask(m.copy(off = !m.off))
+                    redraw()
+                })
+                addView(chip("⋯", false) {
+                    activity.choose("${m.kind.title} ${i + 1}", listOf("Duplicate", "Delete")) { pick ->
+                        val now = read()
+                        val list = now.masks.toMutableList()
+                        if (pick == 0) list.add(i + 1, list[i]) else list.removeAt(i)
+                        write(now.copy(masks = list))
+                        redraw()
+                    }
+                })
+                setOnClickListener {
+                    chosen = i
+                    open = true
+                    adjusting = false
+                    showTint = true
+                    scrolled = 0
+                    redraw()
+                }
+            }
+            addView(card, LinearLayout.LayoutParams(MATCH_PARENT, WRAP_CONTENT).apply {
+                setMargins(activity.dp(12), activity.dp(4), activity.dp(12), activity.dp(4))
             })
-            return
         }
-        val hint = when (m.kind) {
-            MaskKind.RADIAL, MaskKind.LINEAR -> "Drag on the photo to move it"
-            MaskKind.BRUSH -> "Paint on the photo"
-            MaskKind.LUMINANCE -> "Tap the photo to pick a brightness"
-            MaskKind.COLOUR -> "Tap the photo to pick a colour"
-            else -> "Found by the on-device model"
-        }
-        addView(context.label(hint, 13f, Ui.MUTED).apply { setPadding(activity.dp(20), activity.dp(2), 0, activity.dp(2)) })
-        addView(row(listOfNotNull(
-            chip("Show mask", showTint) { showTint = !showTint; redraw() },
-            chip("Invert", m.invert) { read().masks.getOrNull(chosen)?.let { changeMask(it.copy(invert = !it.invert)) }; redraw() },
-            if (m.kind == MaskKind.BRUSH) chip("Clear", false) {
-                read().masks.getOrNull(chosen)?.let { changeMask(it.copy(dabs = emptyList())) }
-                redraw()
-            } else null,
-            chip("Delete", false) {
-                write(read().let { e -> e.copy(masks = e.masks.filterIndexed { i, _ -> i != chosen }) })
-                redraw()
-            },
-        )))
-        fun knob(name: String, low: Float, high: Float, value: Float, rest: Float, track: IntArray, adjusting: Boolean,
-                 next: (Mask, Float) -> Mask) = slide(name, low, high, value, rest, track) { v ->
-            // The tint would hide the very change being judged, so adjusting turns it off.
-            showTint = !adjusting
-            read().masks.getOrNull(chosen)?.let { changeMask(next(it, v)) }
-        }
-        knob("Exposure", -1f, 1f, m.exposure, 0f, darkToLight, true) { a, v -> a.copy(exposure = v) }
-        knob("Contrast", -1f, 1f, m.contrast, 0f, plain, true) { a, v -> a.copy(contrast = v) }
-        knob("Saturation", -1f, 1f, m.saturation, 0f, intArrayOf(Color.GRAY, Color.rgb(230, 60, 60)), true) { a, v -> a.copy(saturation = v) }
-        knob("Warmth", -1f, 1f, m.warmth, 0f, coolToWarm, true) { a, v -> a.copy(warmth = v) }
-        if (m.kind == MaskKind.SUBJECT || m.kind == MaskKind.BACKGROUND) return
-        val start = Mask.new(m.kind)
-        addView(context.label("Shape", 13f, Ui.TEXT).apply { setPadding(activity.dp(20), activity.dp(12), 0, 0) })
-        knob("Size", 0.02f, 1f, m.size, start.size, plain, false) { a, v -> a.copy(size = v) }
-        knob("Feather", 0f, 1f, m.feather, start.feather, plain, false) { a, v -> a.copy(feather = v) }
-        when (m.kind) {
-            MaskKind.LINEAR -> knob("Angle", -180f, 180f, m.value, 0f, plain, false) { a, v -> a.copy(value = v) }
-            MaskKind.LUMINANCE -> knob("Brightness", 0f, 1f, m.value, start.value, darkToLight, false) { a, v -> a.copy(value = v) }
-            MaskKind.COLOUR -> knob("Hue", 0f, 359f, m.value, start.value, spectrum, false) { a, v -> a.copy(value = v) }
-            else -> {}
+        addView(context.label(if (masks.isEmpty()) "Edit one part of the photo" else "Add another", 14f, Ui.MUTED).apply {
+            setPadding(activity.dp(20), activity.dp(10), 0, activity.dp(4))
+        })
+        MaskKind.entries.chunked(4).forEach { line ->
+            val tiles = LinearLayout(activity)
+            line.forEach { kind ->
+                tiles.addView(context.label("${icons[kind]}\n${kind.title}", 12f).apply {
+                    gravity = Gravity.CENTER
+                    background = activity.rounded(Ui.SURFACE, 14)
+                    setOnClickListener { add(kind) }
+                }, LinearLayout.LayoutParams(0, activity.dp(62), 1f).apply { setMargins(activity.dp(4), activity.dp(4), activity.dp(4), activity.dp(4)) })
+            }
+            repeat(4 - line.size) { tiles.addView(View(activity), LinearLayout.LayoutParams(0, 1, 1f).apply { setMargins(activity.dp(4), 0, activity.dp(4), 0) }) }
+            addView(tiles, LinearLayout.LayoutParams(MATCH_PARENT, WRAP_CONTENT).apply { setMargins(activity.dp(8), 0, activity.dp(8), 0) })
         }
     }
 
-    private fun newMask() {
-        activity.choose("New mask", MaskKind.entries.map { it.title }) {
-            val now = read()
-            write(now.copy(masks = now.masks + Mask.new(MaskKind.entries[it])))
-            chosen = now.masks.size
-            showTint = true
+    private fun add(kind: MaskKind) {
+        val now = read()
+        write(now.copy(masks = now.masks + Mask.new(kind)))
+        chosen = now.masks.size
+        open = true
+        adjusting = false
+        showTint = true
+        scrolled = 0
+        redraw()
+    }
+
+    private fun LinearLayout.header(m: Mask) {
+        fun go(toAdjust: Boolean) {
+            adjusting = toAdjust
+            // Seeing the selection matters while making it, the result while adjusting.
+            showTint = !toAdjust
             scrolled = 0
             redraw()
         }
+        addView(row(listOf(
+            chip("‹ Masks", false) { open = false; scrolled = 0; redraw() },
+            chip("1 · Select", !adjusting) { go(false) },
+            chip("2 · Adjust", adjusting) { go(true) },
+            chip("Overlay", showTint) { showTint = !showTint; redraw() },
+        )))
+    }
+
+    private fun LinearLayout.selectPage(m: Mask) {
+        val hint = when (m.kind) {
+            MaskKind.RADIAL, MaskKind.LINEAR -> "Drag on the photo to place it"
+            MaskKind.BRUSH -> "Paint on the photo"
+            MaskKind.LUMINANCE -> "Tap the photo, or drag the band below"
+            MaskKind.COLOUR -> "Tap the photo, or drag the band below"
+            else -> "Found by the on-device model"
+        }
+        addView(context.label("${m.kind.title}: $hint", 13f, Ui.MUTED).apply {
+            setPadding(activity.dp(20), activity.dp(4), activity.dp(20), activity.dp(4))
+        })
+        fun set(change: (Mask) -> Mask) {
+            showTint = true
+            read().masks.getOrNull(chosen)?.let { changeMask(change(it)) }
+        }
+        val start = Mask.new(m.kind)
+        when (m.kind) {
+            MaskKind.LUMINANCE -> {
+                addView(RangeBar(activity, ColorTools.histogram(pixels(), false), m.value, m.size, m.feather, false) { c, h ->
+                    set { it.copy(value = c, size = h) }
+                })
+                addView(row(listOf("Shadows" to 0.1f, "Midtones" to 0.5f, "Highlights" to 0.88f).map { (name, at) ->
+                    chip(name, false) { set { it.copy(value = at, size = if (at == 0.5f) 0.2f else 0.18f) }; redraw() }
+                }))
+            }
+            MaskKind.COLOUR -> addView(RangeBar(activity, ColorTools.histogram(pixels(), true), m.value / 360, m.size / 3,
+                m.feather, true) { c, h -> set { it.copy(value = c * 360, size = h * 3) } })
+            MaskKind.LINEAR -> {
+                slide("Width", 0.02f, 1f, m.size, start.size, plain) { v -> set { it.copy(size = v) } }
+                slide("Angle", -180f, 180f, m.value, 0f, plain) { v -> set { it.copy(value = v) } }
+            }
+            MaskKind.RADIAL, MaskKind.BRUSH ->
+                slide("Size", 0.02f, 1f, m.size, start.size, plain) { v -> set { it.copy(size = v) } }
+            else -> {}
+        }
+        if (m.kind == MaskKind.RADIAL || m.kind == MaskKind.BRUSH || m.kind == MaskKind.LUMINANCE || m.kind == MaskKind.COLOUR) {
+            slide("Feather", 0f, 1f, m.feather, start.feather, plain) { v -> set { it.copy(feather = v) } }
+        }
+        addView(row(listOfNotNull(
+            chip("Invert", m.invert) { set { it.copy(invert = !it.invert) }; redraw() },
+            if (m.kind == MaskKind.BRUSH) chip("Clear", false) { set { it.copy(dabs = emptyList()) }; redraw() } else null,
+        )))
+    }
+
+    private fun LinearLayout.adjustPage(m: Mask) {
+        fun knob(name: String, value: Float, track: IntArray, next: (Mask, Float) -> Mask) =
+            slide(name, -1f, 1f, value, 0f, track) { v ->
+                // The tint would hide the very change being judged.
+                showTint = false
+                read().masks.getOrNull(chosen)?.let { changeMask(next(it, v)) }
+            }
+        knob("Exposure", m.exposure, darkToLight) { a, v -> a.copy(exposure = v) }
+        knob("Contrast", m.contrast, plain) { a, v -> a.copy(contrast = v) }
+        knob("Saturation", m.saturation, intArrayOf(Color.GRAY, Color.rgb(230, 60, 60))) { a, v -> a.copy(saturation = v) }
+        knob("Warmth", m.warmth, coolToWarm) { a, v -> a.copy(warmth = v) }
+        addView(row(listOf(chip("Reset", false) {
+            read().masks.getOrNull(chosen)?.let { changeMask(it.copy(exposure = 0f, contrast = 0f, saturation = 0f, warmth = 0f)) }
+            redraw()
+        })))
     }
 }
 

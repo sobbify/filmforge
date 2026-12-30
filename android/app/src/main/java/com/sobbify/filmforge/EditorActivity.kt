@@ -61,9 +61,8 @@ class EditorActivity : Activity() {
     private lateinit var panel: LinearLayout
     private lateinit var maskView: MaskView
     private val colorPanel by lazy {
-        ColorPanel(this, { edit.color }, { change(edit.copy(color = it)); maskView.invalidate() }, ::photoHues) {
-            showTab(tab)
-        }
+        ColorPanel(this, { edit.color }, { change(edit.copy(color = it)); maskView.invalidate() }, ::photoHues,
+            { showTab(tab) }, ::photoPixels, ::maskThumbnail)
     }
     private val tabChips = HashMap<Tab, ImageView>()
     private var toolScroll = 0
@@ -533,6 +532,29 @@ class EditorActivity : Activity() {
         } finally {
             vision.close()
         }
+    }
+
+    private fun photoPixels(): IntArray {
+        val shown = before ?: return IntArray(0)
+        val small = Bitmap.createScaledBitmap(shown, 96, 96, true)
+        return IntArray(96 * 96).also { small.getPixels(it, 0, 96, 0, 0, 96, 96) }
+    }
+
+    /** The selection in black and white, as a small square. */
+    private fun maskThumbnail(mask: Mask): Bitmap? {
+        val pixels = photoPixels()
+        if (pixels.isEmpty()) return null
+        val aspect = before?.let { it.width.toFloat() / it.height } ?: 1f
+        val shades = IntArray(pixels.size) { i ->
+            val p = pixels[i]
+            val w = ColorTools.weight(mask, (i % 96 + 0.5f) / 96, (i / 96 + 0.5f) / 96, aspect,
+                ((p shr 16) and 255) / 255f, ((p shr 8) and 255) / 255f, (p and 255) / 255f, matte)
+            val v = (w * 255).toInt().coerceIn(0, 255)
+            (255 shl 24) or (v shl 16) or (v shl 8) or v
+        }
+        // Stretched back to the picture's shape, so the thumbnail crops like the photo does.
+        val square = Bitmap.createBitmap(shades, 96, 96, Bitmap.Config.ARGB_8888)
+        return Bitmap.createScaledBitmap(square, max(1, (96 * aspect).toInt()), 96, true)
     }
 
     private fun photoHues(): List<Float> {
