@@ -1,0 +1,5 @@
+New colour tools in the photo editor
+- Colour mixer with your own colours
+- Grading wheels for shadows, midtones, highlights and global
+- Masks: subject, background, linear, radial, brush, brightness and colour
+- Mask overlay and histogram range selection

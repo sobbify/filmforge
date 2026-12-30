@@ -489,7 +489,7 @@ class EditorActivity : Activity() {
                     }
                     result = colour(result, job.color, matte)
                 }
-                result = Curve.apply(result!!, job.curve)
+                result = effects(Curve.apply(result!!, job.curve), job.color)
             } catch (e: OutOfMemoryError) {
                 error = "Not enough memory for this picture"
             } catch (e: Exception) {
@@ -518,6 +518,19 @@ class EditorActivity : Activity() {
         val pixels = IntArray(w * h)
         source.getPixels(pixels, 0, w, 0, 0, w, h)
         ColorTools.apply(pixels, w, h, color, subject)
+        return Bitmap.createBitmap(pixels, w, h, Bitmap.Config.ARGB_8888)
+    }
+
+    private fun effects(source: Bitmap, color: ColorEdit): Bitmap {
+        if (color.halftone.amount == 0f && color.grain.amount == 0f) return source
+        val w = source.width
+        val h = source.height
+        val pixels = IntArray(w * h)
+        source.getPixels(pixels, 0, w, 0, 0, w, h)
+        // With a gradient map on, the single screen prints in its darkest colour on its lightest.
+        val mapped = color.map.amount > 0f
+        Effects.apply(pixels, w, h, color.halftone, color.grain,
+            if (mapped) color.map.dark else 0, if (mapped) color.map.light else 0xffffff)
         return Bitmap.createBitmap(pixels, w, h, Bitmap.Config.ARGB_8888)
     }
 
@@ -595,7 +608,7 @@ class EditorActivity : Activity() {
                     val finishing = if (stocks.size == 1) job.finishing
                         else job.finishing.copy(autoWhiteBalance = stock.autoWhiteBalance)
                     val developedOne = Film.finish(Film.develop(input, stock, job.film), finishing)
-                    val result = Curve.apply(colour(developedOne, job.color, subject), job.curve)
+                    val result = effects(Curve.apply(colour(developedOne, job.color, subject), job.curve), job.color)
                     saved = Photos.save(this, result, Photos.newName(stock.id))
                 }
             } catch (e: OutOfMemoryError) {
