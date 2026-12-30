@@ -2,17 +2,20 @@ package com.sobbify.filmforge
 
 import android.annotation.SuppressLint
 import android.app.Activity
+import android.app.AlertDialog
 import android.content.Context
 import android.graphics.Bitmap
 import android.graphics.Canvas
 import android.graphics.Color
 import android.graphics.Paint
 import android.graphics.drawable.GradientDrawable
+import android.text.InputFilter
 import android.view.Gravity
 import android.view.MotionEvent
 import android.view.View
 import android.view.ViewGroup.LayoutParams.MATCH_PARENT
 import android.view.ViewGroup.LayoutParams.WRAP_CONTENT
+import android.widget.EditText
 import android.widget.HorizontalScrollView
 import android.widget.ImageView
 import android.widget.LinearLayout
@@ -43,6 +46,9 @@ class ColorPanel(
     /** 0 is the three-way view, then one wheel for each tonal range. */
     private var range = 0
     private var chosen = 0
+    private var chosenStop = 0
+    private var temperature = 0f
+    private var wildness = 0.35f
     private var open = false
     private var adjusting = false
     private var scrolled = 0
@@ -250,36 +256,10 @@ class ColorPanel(
 
     private fun LinearLayout.effects() {
         val edit = read()
-        val map = edit.map
-        fun setMap(change: (GradientMap) -> GradientMap) = write(read().let { it.copy(map = change(it.map)) })
         fun setTone(change: (Halftone) -> Halftone) = write(read().let { it.copy(halftone = change(it.halftone)) })
         fun setGrain(change: (Grain) -> Grain) = write(read().let { it.copy(grain = change(it.grain)) })
 
-        title("Gradient map")
-        addView(row(GradientMap.PRESETS.map { preset ->
-            chip(preset.name, map.amount > 0f && map.name == preset.name) {
-                setMap { it.colours(preset).copy(amount = if (it.amount == 0f) 1f else it.amount) }
-                redraw()
-            }.apply {
-                background = GradientDrawable(GradientDrawable.Orientation.LEFT_RIGHT,
-                    intArrayOf(opaque(preset.dark), opaque(preset.middle), opaque(preset.light))).apply {
-                    cornerRadius = activity.dp(18).toFloat()
-                    if (map.amount > 0f && map.name == preset.name) setStroke(activity.dp(3), Color.WHITE)
-                }
-                setTextColor(Color.WHITE)
-                setShadowLayer(4f, 0f, 0f, Color.BLACK)
-            }
-        }))
-        slide("Map strength", 0f, 1f, map.amount, 0f, plain) { v -> setMap { it.copy(amount = v) } }
-        addView(row(listOf("Shadows", "Middle", "Highlights").mapIndexed { i, name ->
-            chip("$name colour", false) { pickColour(name, listOf(map.dark, map.middle, map.light)[i]) { rgb ->
-                setMap {
-                    val next = when (i) { 0 -> it.copy(dark = rgb); 1 -> it.copy(middle = rgb); else -> it.copy(light = rgb) }
-                    next.copy(name = "Custom", amount = if (it.amount == 0f) 1f else it.amount)
-                }
-                redraw()
-            } }
-        }))
+        gradientMap()
 
         title("Halftone")
         val tone = edit.halftone
@@ -303,6 +283,114 @@ class ColorPanel(
     }
 
     private fun opaque(rgb: Int) = rgb or (0xff shl 24)
+
+    private fun setMap(change: (GradientMap) -> GradientMap) = write(read().let { it.copy(map = change(it.map)) })
+
+    private val saved get() = activity.getSharedPreferences("gradients", Context.MODE_PRIVATE)
+
+    private fun presets() = saved.getString("list", "").orEmpty().split("\n").mapNotNull { GradientMap.decode(it) }
+
+    private fun store(list: List<GradientMap>) =
+        saved.edit().putString("list", list.joinToString("\n") { it.encode() }).apply()
+
+    private fun presetChip(preset: GradientMap, on: Boolean, tap: () -> Unit) = chip(preset.name, on, tap).apply {
+        background = GradientDrawable(GradientDrawable.Orientation.LEFT_RIGHT,
+            IntArray(16) { opaque(preset.rgbAt(it / 15f)) }).apply {
+            cornerRadius = activity.dp(18).toFloat()
+            if (on) setStroke(activity.dp(3), Color.WHITE)
+        }
+        setTextColor(Color.WHITE)
+        setShadowLayer(4f, 0f, 0f, Color.BLACK)
+    }
+
+    private fun LinearLayout.gradientMap() {
+        val map = read().map
+        title("Gradient map")
+        val own = presets()
+        fun use(preset: GradientMap) {
+            setMap { preset.copy(amount = if (it.amount == 0f) 1f else it.amount) }
+            chosenStop = 0
+            redraw()
+        }
+        val all = GradientMap.PRESETS + own
+        addView(row(all.mapIndexed { i, preset ->
+            presetChip(preset, map.amount > 0f && map.stops == preset.stops && map.reverse == preset.reverse) { use(preset) }.apply {
+                // Your own presets can be thrown away with a long press.
+                val mine = i - GradientMap.PRESETS.size
+                if (mine >= 0) setOnLongClickListener {
+                    activity.choose(preset.name, listOf("Delete preset")) {
+                        store(own.filterIndexed { j, _ -> j != mine })
+                        redraw()
+                    }
+                    true
+                }
+            }
+        }))
+        slide("Map strength", 0f, 1f, map.amount, 0f, plain) { v -> setMap { it.copy(amount = v) } }
+
+        chosenStop = chosenStop.coerceIn(0, map.stops.lastIndex)
+        addView(GradientBar(activity, map, chosenStop, { next, i ->
+            chosenStop = i
+            write(read().copy(map = next))
+        }, { redraw() }))
+        addView(context.label("Tap to add a stop. Drag it far down to remove it.", 12f, Ui.MUTED).apply {
+            setPadding(activity.dp(20), 0, activity.dp(20), activity.dp(4))
+        })
+        val stop = map.stops[chosenStop]
+        fun setStop(change: (Stop) -> Stop) = setMap { m ->
+            m.copy(name = "Custom", amount = if (m.amount == 0f) 1f else m.amount,
+                stops = m.stops.mapIndexed { i, s -> if (i == chosenStop) change(s) else s })
+        }
+        addView(row(listOfNotNull(
+            chip("Stop colour #%06X".format(stop.rgb), false) { pickColour("Stop", stop.rgb) { rgb -> setStop { it.copy(rgb = rgb) }; redraw() } },
+            chip("Hex", false) { typeHex(stop.rgb) { rgb -> setStop { it.copy(rgb = rgb) }; redraw() } },
+            if (map.stops.size > 2) chip("Delete stop", false) {
+                setMap { m -> m.copy(name = "Custom", stops = m.stops.filterIndexed { i, _ -> i != chosenStop }) }
+                chosenStop = 0
+                redraw()
+            } else null,
+        )))
+        slide("Stop position", 0f, 1f, stop.at, stop.at, plain) { v -> setStop { it.copy(at = v) } }
+        addView(row(listOf(
+            chip("Reverse", map.reverse) { setMap { it.copy(reverse = !it.reverse, amount = if (it.amount == 0f) 1f else it.amount) }; redraw() },
+            chip("Space evenly", false) {
+                setMap { m ->
+                    val order = m.stops.indices.sortedBy { m.stops[it].at }
+                    m.copy(stops = m.stops.mapIndexed { i, s -> s.copy(at = order.indexOf(i) / (m.stops.size - 1f), mid = 0.5f) })
+                }
+                redraw()
+            },
+            chip("Save preset", false) {
+                val now = read().map
+                store(own + now.copy(name = "Mine ${own.size + 1}"))
+                redraw()
+            },
+        )))
+
+        title("Random")
+        slide("Temperature (cool to warm)", -1f, 1f, temperature, 0f, coolToWarm) { temperature = it }
+        slide("Wildness", 0f, 1f, wildness, 0.35f, plain) { wildness = it }
+        addView(activity.pill("Randomise", Ui.PAPER, Ui.INK) {
+            use(GradientMap.random(kotlin.random.Random.nextInt(), temperature, wildness))
+        }, LinearLayout.LayoutParams(MATCH_PARENT, activity.dp(44)).apply {
+            setMargins(activity.dp(16), activity.dp(4), activity.dp(16), activity.dp(4))
+        })
+    }
+
+    private fun typeHex(start: Int, done: (Int) -> Unit) {
+        val field = EditText(activity).apply {
+            setText("%06X".format(start))
+            isSingleLine = true
+            filters = arrayOf(InputFilter.LengthFilter(7))
+        }
+        AlertDialog.Builder(activity).setTitle("Hex colour").setView(field)
+            .setPositiveButton("Use") { _, _ ->
+                val text = field.text.toString().trim().removePrefix("#")
+                val rgb = text.takeIf { it.length == 6 }?.toIntOrNull(16)
+                if (rgb != null) done(rgb)
+            }
+            .setNegativeButton("Cancel", null).show()
+    }
 
     /** A wheel for hue and strength, with a slider for how light the colour is. */
     private fun pickColour(name: String, start: Int, done: (Int) -> Unit) {

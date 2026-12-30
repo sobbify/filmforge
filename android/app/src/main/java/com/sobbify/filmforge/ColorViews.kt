@@ -291,3 +291,118 @@ class RangeBar(
         return true
     }
 }
+
+/**
+ * The gradient with its stops, as in a desktop editor. Tap to add a stop, drag it to move it, drag it
+ * well below the bar to remove it. The diamonds above set where each blend is half done.
+ */
+@SuppressLint("ViewConstructor", "ClickableViewAccessibility")
+class GradientBar(
+    context: Context,
+    private var map: GradientMap,
+    private var chosen: Int,
+    private val changed: (GradientMap, Int) -> Unit,
+    private val done: () -> Unit,
+) : View(context) {
+    private val paint = Paint(Paint.ANTI_ALIAS_FLAG)
+    /** The midpoint being dragged, as the index of the stop it follows, or -1 when dragging a stop. */
+    private var middle = -1
+    private var held = false
+
+    private fun dpf(v: Int) = context.dp(v).toFloat()
+    private val left get() = dpf(20)
+    private val span get() = width - dpf(40)
+    // Stops are stored as they would be without Reverse, so the view mirrors them.
+    private fun shown(at: Float) = left + span * (if (map.reverse) 1 - at else at)
+
+    override fun onMeasure(widthSpec: Int, heightSpec: Int) =
+        setMeasuredDimension(MeasureSpec.getSize(widthSpec), context.dp(104))
+
+    override fun onDraw(canvas: Canvas) {
+        val top = dpf(22)
+        val bottom = dpf(62)
+        val colours = IntArray(128) { map.rgbAt(it / 127f) or (0xff shl 24) }
+        paint.style = Paint.Style.FILL
+        paint.shader = LinearGradient(left, 0f, left + span, 0f, colours, null, Shader.TileMode.CLAMP)
+        canvas.drawRect(left, top, left + span, bottom, paint)
+        paint.shader = null
+        val line = map.stops.sortedBy { it.at }
+        paint.color = Ui.MUTED
+        for (i in 0 until line.lastIndex) {
+            val x = shown(line[i].at + (line[i + 1].at - line[i].at) * line[i].mid)
+            canvas.save()
+            canvas.rotate(45f, x, dpf(11))
+            canvas.drawRect(x - dpf(4), dpf(7), x + dpf(4), dpf(15), paint)
+            canvas.restore()
+        }
+        map.stops.forEachIndexed { i, stop ->
+            val x = shown(stop.at)
+            paint.style = Paint.Style.FILL
+            paint.color = if (i == chosen) Color.WHITE else Ui.MUTED
+            canvas.drawCircle(x, bottom + dpf(18), dpf(if (i == chosen) 13 else 11), paint)
+            canvas.drawRect(x - dpf(1), bottom, x + dpf(1), bottom + dpf(8), paint)
+            paint.color = stop.rgb or (0xff shl 24)
+            canvas.drawCircle(x, bottom + dpf(18), dpf(9), paint)
+        }
+    }
+
+    private fun place(x: Float): Float {
+        val at = ((x - left) / span).coerceIn(0f, 1f)
+        return if (map.reverse) 1 - at else at
+    }
+
+    private fun send(next: GradientMap) {
+        map = next.copy(name = "Custom", amount = if (next.amount == 0f) 1f else next.amount)
+        changed(map, chosen)
+        invalidate()
+    }
+
+    override fun onTouchEvent(event: MotionEvent): Boolean {
+        val at = place(event.x)
+        val line = map.stops.sortedBy { it.at }
+        when (event.actionMasked) {
+            MotionEvent.ACTION_DOWN -> {
+                parent.requestDisallowInterceptTouchEvent(true)
+                middle = -1
+                held = true
+                if (event.y < dpf(20)) {
+                    middle = (0 until line.lastIndex).minByOrNull {
+                        abs(at - (line[it].at + (line[it + 1].at - line[it].at) * line[it].mid))
+                    } ?: -1
+                    return true
+                }
+                val near = map.stops.indices.minByOrNull { abs(map.stops[it].at - at) } ?: return true
+                if (abs(shown(map.stops[near].at) - event.x) < dpf(20)) {
+                    chosen = near
+                    changed(map, chosen)
+                    invalidate()
+                } else if (map.stops.size < 12) {
+                    // A new stop takes the colour already there, so adding it changes nothing by itself.
+                    val rgb = map.copy(reverse = false).rgbAt(at)
+                    chosen = map.stops.size
+                    send(map.copy(stops = map.stops + Stop(at, rgb)))
+                } else held = false
+            }
+            MotionEvent.ACTION_MOVE -> if (held) {
+                if (middle >= 0) {
+                    val a = line[middle]
+                    val b = line[middle + 1]
+                    if (b.at - a.at > 0.01f) {
+                        val mid = ((at - a.at) / (b.at - a.at)).coerceIn(0.05f, 0.95f)
+                        send(map.copy(stops = map.stops.map { if (it === a) it.copy(mid = mid) else it }))
+                    }
+                } else if (chosen in map.stops.indices) {
+                    if (event.y > dpf(130) && map.stops.size > 2) {
+                        held = false
+                        val rest = map.stops.filterIndexed { i, _ -> i != chosen }
+                        chosen = 0
+                        send(map.copy(stops = rest))
+                        performHapticFeedback(HapticFeedbackConstants.LONG_PRESS)
+                    } else send(map.copy(stops = map.stops.mapIndexed { i, s -> if (i == chosen) s.copy(at = at) else s }))
+                }
+            }
+            MotionEvent.ACTION_UP, MotionEvent.ACTION_CANCEL -> done()
+        }
+        return true
+    }
+}

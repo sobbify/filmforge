@@ -44,4 +44,29 @@ class EffectsTest {
         assertEquals(0xff000000.toInt() or map.dark, pixels[0])
         assertEquals(0xff000000.toInt() or map.light, pixels[1])
     }
+
+    @Test
+    fun stopsAndMidpointsShapeTheGradient() {
+        val map = GradientMap("t", listOf(Stop(1f, 0xffffff), Stop(0f, 0x000000, 0.25f)))
+        assertEquals(128, map.rgbAt(0.25f) and 255)
+        assertEquals(map.rgbAt(0.25f), map.copy(reverse = true).rgbAt(0.75f))
+        assertEquals(map.table()[1023], 0xffffff)
+    }
+
+    @Test
+    fun aSavedGradientComesBackTheSame() {
+        val map = GradientMap.random(3, 0.5f, 0.8f)
+        val back = GradientMap.decode(map.encode())!!
+        for (i in 0..20) assertEquals(map.rgbAt(i / 20f), back.rgbAt(i / 20f))
+    }
+
+    @Test
+    fun temperatureWarmsOrCoolsARandomGradient() {
+        fun lean(temperature: Float) = (0 until 40).sumOf { seed ->
+            val map = GradientMap.random(seed, temperature, 0.5f)
+            (0..10).sumOf { val c = map.rgbAt(it / 10f); (c shr 16 and 255) - (c and 255) }
+        }
+        assertTrue(lean(1f) > 0 && lean(-1f) < 0)
+        for (seed in 0 until 200) assertTrue(GradientMap.random(seed, 0f, 1f).stops.size in 2..12)
+    }
 }
