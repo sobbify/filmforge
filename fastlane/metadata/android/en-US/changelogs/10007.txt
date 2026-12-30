@@ -1,0 +1,5 @@
+Gradient map editor
+- Add, move and remove colour stops and midpoints
+- Wheel and hex colour pickers, reverse and even spacing
+- Save your own presets
+- Random gradients with temperature and wildness
