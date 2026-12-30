@@ -149,9 +149,7 @@ class EditorActivity : Activity() {
             visibility = View.GONE
             indeterminateTintList = android.content.res.ColorStateList.valueOf(Ui.TEXT)
         }
-        maskView = MaskView(this, { before?.let { it.width to it.height } }, { colorPanel.mask }) {
-            colorPanel.changeMask(it)
-        }
+        maskView = MaskView(this, { before }, { colorPanel }, { matte })
         val stage = FrameLayout(this).apply {
             addView(picture, FrameLayout.LayoutParams(MATCH_PARENT, MATCH_PARENT))
             addView(maskView, FrameLayout.LayoutParams(MATCH_PARENT, MATCH_PARENT))
@@ -226,7 +224,9 @@ class EditorActivity : Activity() {
             Tab.CROP -> cropPanel()
             Tab.COLOR -> colorPanel.show(panel)
         }
-        maskView.visibility = if (next == Tab.COLOR && colorPanel.mask != null) View.VISIBLE else View.GONE
+        // The colour tools need more room than the other tabs.
+        panel.layoutParams = panel.layoutParams.apply { height = dp(if (next == Tab.COLOR) 300 else 188) }
+        maskView.visibility = if (next == Tab.COLOR && (colorPanel.mask != null || colorPanel.picking)) View.VISIBLE else View.GONE
         // Placing a mask needs the whole picture, unzoomed.
         if (maskView.visibility == View.VISIBLE) picture.fit()
         maskView.invalidate()
@@ -481,7 +481,8 @@ class EditorActivity : Activity() {
                     developedKey = key
                 }
                 result = Film.finish(frame, job.finishing)
-                if (!job.color.neutral) {
+                run {
+                    // Found as soon as a mask asks, so that it can be shown before it is adjusted.
                     val needs = job.color.masks.any { it.kind == MaskKind.SUBJECT || it.kind == MaskKind.BACKGROUND }
                     if (needs && matteKey != listOf(bitmap, job.geometry)) {
                         matte = findSubject(original)
@@ -489,7 +490,7 @@ class EditorActivity : Activity() {
                     }
                     result = colour(result, job.color, matte)
                 }
-                result = Curve.apply(result, job.curve)
+                result = Curve.apply(result!!, job.curve)
             } catch (e: OutOfMemoryError) {
                 error = "Not enough memory for this picture"
             } catch (e: Exception) {
@@ -502,6 +503,7 @@ class EditorActivity : Activity() {
                         before = original
                         after = it
                         picture.setImageBitmap(it)
+                        maskView.invalidate()
                     }
                     error?.let(::toast)
                 }
