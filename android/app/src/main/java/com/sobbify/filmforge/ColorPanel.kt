@@ -51,7 +51,7 @@ class ColorPanel(
     }
 
     private fun chip(text: String, on: Boolean, tap: () -> Unit) =
-        activity.pill(text, if (on) Ui.PAPER else Ui.SURFACE, if (on) Ui.INK else Ui.TEXT, tap)
+        activity.pill(text, if (on) Ui.PAPER else Ui.SURFACE, if (on) Ui.INK else Ui.TEXT) { tap() }
 
     private fun row(views: List<View>) = HorizontalScrollView(activity).apply {
         isHorizontalScrollBarEnabled = false
